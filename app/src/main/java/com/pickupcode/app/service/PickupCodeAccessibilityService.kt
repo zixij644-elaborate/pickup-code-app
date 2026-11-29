@@ -448,23 +448,34 @@ class PickupCodeAccessibilityService : AccessibilityService() {
                     try {
                         val hwBmp = Bitmap.wrapHardwareBuffer(buf, s.colorSpace)
                             ?: return showResult("截屏失败")
-                        // 深拷贝为普通位图：wrapHardwareBuffer 返回的位图依赖 buf 存活，
-                        // 若在 OCR 异步读取前 close buf 会读到已释放缓冲。拷贝后即可安全 close（H1）
-                        // 内存峰值控制：全分辨率 1:1 copy 会与原图同时存活（2× 屏幕内存，4K 屏约 66MB）。
-                        // 拷贝时直接降采样到长边 ≤1920px（取件码/地址文本 OCR 足够），峰值显著下降。
-                        val maxDim = 1920f
-                        val scale = minOf(1f, maxDim / maxOf(hwBmp.width, hwBmp.height))
-                        val bmp = if (scale < 1f) {
-                            Bitmap.createScaledBitmap(
-                                hwBmp,
-                                (hwBmp.width * scale).toInt().coerceAtLeast(1),
-                                (hwBmp.height * scale).toInt().coerceAtLeast(1),
-                                true
-                            )
-                        } else {
+                        // 深拷贝为普通位图：wrapHardwareBuffer 返回的是 HARDWARE 位图，
+                        // 不能直接传给 Bitmap.createScaledBitmap（内部走软件 Canvas 会抛 IllegalArgumentException）。
+                        // 必须先 copy 为 ARGB_8888 软位图并及时回收 hwBmp，再按长边 ≤1920px 降采样。
+                        val softBmp = try {
                             hwBmp.copy(Bitmap.Config.ARGB_8888, false)
+                        } finally {
+                            hwBmp.recycle()
+                        } ?: return showResult("截屏失败")
+                        val maxDim = 1920f
+                        val scale = minOf(1f, maxDim / maxOf(softBmp.width, softBmp.height))
+                        val bmp = if (scale < 1f) {
+                            try {
+                                Bitmap.createScaledBitmap(
+                                    softBmp,
+                                    (softBmp.width * scale).toInt().coerceAtLeast(1),
+                                    (softBmp.height * scale).toInt().coerceAtLeast(1),
+                                    true
+                                )
+                            } finally {
+                                softBmp.recycle()
+                            }
+                        } else {
+                            softBmp
                         }
-                        hwBmp.recycle()
+                        if (!scope.isActive) {
+                            bmp.recycle()
+                            return
+                        }
 
                         scope.launch(Dispatchers.IO) {
                             try {
@@ -517,7 +528,7 @@ class PickupCodeAccessibilityService : AccessibilityService() {
         // ② 识别到券码后互斥：不再做取餐码/取件码的识别与标注
         // AI 图片通道：在截图被回收之前把整张图压成 base64（用户要求「发给 AI 的是照片」）；
         // 压缩放到 Default 调度器，避免占用识别主线程。
-        val aiImage = if (settings.enableAI && settings.enableAiImage) {
+        val aiImage = if (!hasCoupon && settings.enableAI && settings.enableAiImage && settings.apiKey.isNotBlank()) {
             withContext(Dispatchers.Default) {
                 bmp?.let { com.pickupcode.app.util.ImageUtils.toBase64JpegForAi(it) }
             }
@@ -533,7 +544,7 @@ class PickupCodeAccessibilityService : AccessibilityService() {
         if (!hasCoupon) collectRegexResults(ocrLines, settings, allResults, codeSources)
 
         // ④ 合并 AI 结果：与正则同码同 type 直接去重；不同 type 才留给下方冲突提示（问题2）
-        val aiErr = mergeAiResults(aiDeferred, settings, allResults, codeSources, aiBudgetMs, aiAddressHints, aiCabinetHints)
+        val (aiErr, aiUsedImage) = mergeAiResults(aiDeferred, settings, allResults, codeSources, aiBudgetMs, aiAddressHints, aiCabinetHints)
 
         // Extract address (parcel scenario)
         val address = AddressExtractor.extractAddressFromStores(this, ocrLines, allText)
@@ -564,7 +575,7 @@ class PickupCodeAccessibilityService : AccessibilityService() {
             screenshotPath = screenshotPath,
             aiAddressHints = aiAddressHints,
             aiCabinetHints = aiCabinetHints,
-            aiUsedImage = aiImage != null,
+            aiUsedImage = aiUsedImage,
             repo = AppDatabase.getInstance(this@PickupCodeAccessibilityService).repository
         )
         // 通知：同码已存在(existed) → 重复提示；否则正常通知。与短信路径统一，避免重复截图时同码常驻通知堆叠。
@@ -670,14 +681,15 @@ class PickupCodeAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** ④ 合并 AI 结果：同码同 type 已有（正则或其它 AI 项）→ 跳过；否则加入。返回 aiErr（失败原因，供空结果提示用）。 */
+    /** ④ 合并 AI 结果：同码同 type 已有（正则或其它 AI 项）→ 跳过；否则加入。返回 (aiErr, usedImage)。 */
     private suspend fun mergeAiResults(aiDeferred: Deferred<AIExtractor.AIExtractResult>?, settings: AppPreferences.Settings,
                                        allResults: MutableList<Pair<String, CodeExtractor.CodeType>>,
                                        codeSources: MutableMap<String, String>,
                                        budgetMs: Long = 8_000L,
                                        aiAddressHints: MutableMap<String, String> = mutableMapOf(),
-                                       aiCabinetHints: MutableMap<String, String> = mutableMapOf()): String? {
+                                       aiCabinetHints: MutableMap<String, String> = mutableMapOf()): Pair<String?, Boolean> {
         var aiErr: String? = null
+        var usedImage = false
         if (aiDeferred != null) {
             try {
                 // 与短信/分享路径对齐：AI 最多等预算时长，超时仅用正则结果，不拖死落库/通知
@@ -685,9 +697,10 @@ class PickupCodeAccessibilityService : AccessibilityService() {
                 if (aiRes == null) {
                     aiDeferred.cancel()
                     Log.d(TAG, "AI 超时未返回（预算 ${budgetMs}ms），仅用正则结果")
-                    return "AI服务超时"
+                    return "AI服务超时" to false
                 }
                 aiErr = aiRes.error
+                usedImage = aiRes.usedImage
                 if (aiRes.error != null) {
                     Log.w(TAG, "AI 识别失败: ${aiRes.error}")
                 }
@@ -702,7 +715,7 @@ class PickupCodeAccessibilityService : AccessibilityService() {
                 Log.w(TAG, "AI 结果合并异常: ${e.message}")
             }
         }
-        return aiErr
+        return aiErr to usedImage
     }
 
     /** ⑤ 无结果时提示（AI 失败带上原因）。返回 true 表示提前退出（后续步骤不再执行）。 */

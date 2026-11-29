@@ -134,7 +134,11 @@ object OCREngine {
         try {
             val image = InputImage.fromBitmap(bitmap, 0)
             val task = getRecognizer().process(image)
-            val result = kotlinx.coroutines.withTimeout(30_000L) { task.await() }
+            val result = kotlinx.coroutines.withTimeoutOrNull(30_000L) { task.await() }
+            if (result == null) {
+                android.util.Log.w("OCREngine", "OCR 识别超时（30s），返回空结果")
+                return emptyList()
+            }
             val out = mutableListOf<TextLine>()
             for (block in result.textBlocks) {
                 for (line in block.lines) {

@@ -138,8 +138,12 @@ interface CodeHistoryDao {
             val replaced = if (history.screenshotPath.isNotBlank() &&
                 existing.screenshotPath.isNotBlank() &&
                 history.screenshotPath != existing.screenshotPath) existing.screenshotPath else ""
+            // 避免二次识别缺失品牌时用 "unknown" 覆盖库里已有的真实品牌/驿站
+            val incomingSource = history.source.takeIf { it.isNotBlank() && !it.equals("unknown", ignoreCase = true) }
+            val mergedSource = incomingSource ?: existing.source.ifBlank { history.source }
+            val addressChanged = history.pickupAddress.isNotBlank() && history.pickupAddress != existing.pickupAddress
             update(existing.copy(
-                source = if (history.source.isNotBlank()) history.source else existing.source,
+                source = mergedSource,
                 pickupAddress = if (history.pickupAddress.isNotBlank()) history.pickupAddress else existing.pickupAddress,
                 cabinetNumber = if (history.cabinetNumber.isNotBlank()) history.cabinetNumber else existing.cabinetNumber,
                 screenshotPath = if (history.screenshotPath.isNotBlank()) history.screenshotPath else existing.screenshotPath,
@@ -150,9 +154,11 @@ interface CodeHistoryDao {
                 expiryTime = if (history.expiryTime > 0) history.expiryTime else existing.expiryTime,
                 isActive = true,
                 doneAt = 0,
-                timestamp = history.timestamp
-                // 注意：geoVerified/geoConfidence/geoFormattedAddress 故意不在此合并——
-                // 它们由异步地图验证回调经 updateGeo() 定向写入，整行 copy 会把默认值覆盖掉已验证结果。
+                timestamp = history.timestamp,
+                // 地址更新为新值时清空旧地址的地图验证元数据，避免新旧错配；地址未变则保留已有验证结果
+                geoVerified = if (addressChanged) false else existing.geoVerified,
+                geoConfidence = if (addressChanged) 0f else existing.geoConfidence,
+                geoFormattedAddress = if (addressChanged) "" else existing.geoFormattedAddress
             ))
             SaveResult(existing.id, true, replaced)
         } else {

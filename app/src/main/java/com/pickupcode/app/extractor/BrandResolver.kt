@@ -116,8 +116,8 @@ object BrandResolver {
 
         // --- 局部窗口：码值所在卡片的行 ---
         val localLines: List<OCREngine.TextLine> = localWindow(line, allLines, codeLineIdx, LOCAL_WINDOW_PX, LOCAL_WINDOW_PX)
-        val isParcelHint = hint in listOf("parcel", "取件码", "取货码")
-        val isFoodHint = hint in listOf("food", "取餐码", "取餐号")
+        val isParcelHint = hint in listOf("parcel", "取件码", "取货码", "凭条号", "提取码")
+        val isFoodHint = hint in listOf("food", "取餐码", "取餐号", "取单码", "取单号", "排号")
 
         // --- S1-local: 本卡片的运单号 → 本卡片的品牌（多码同框的关键步骤）---
         // 运单号行在卡片里通常位于码值下方 180~250px（真机通知卡片实测），

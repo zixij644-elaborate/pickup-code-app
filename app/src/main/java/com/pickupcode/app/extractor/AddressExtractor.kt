@@ -925,10 +925,11 @@ object AddressExtractor {
         val occs = findCodeLineIndices(ordered, code)
         if (occs.isEmpty()) return ""
 
-        // 优先级 0：含本码值的「到…取」硬绑定句式（不依赖边界）
+        // 优先级 0：含本码值的「到…取」硬绑定句式（遇兄弟码行立即止步，防止跨卡抢地址）
         for (i in occs) {
             for (span in 0..CARD_LINE_WINDOW) {
                 if (i + span >= ordered.size) break
+                if (span > 0 && isSiblingCodeLine(ordered, i + span, code, allCodes)) break
                 val combined = (i..i + span).joinToString("") { ordered[it].text }
                 val hit0 = extractAfterToFromText(combined, rejectLeadingDa = true)
                 if (hit0.isNotEmpty()) return hit0

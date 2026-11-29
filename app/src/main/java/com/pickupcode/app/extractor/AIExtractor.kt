@@ -277,7 +277,7 @@ object AIExtractor {
             val r = arr.optJSONObject(i) ?: continue
             val code = normalizeCode(r.optString("code", ""))
             if (code.isBlank()) continue
-            val typeStr = r.optString("type", "pickup_parcel")
+            val typeStr = r.optStringSafe("type", "pickup_parcel")
             // type 解析加固：容忍模型返回 food/parcel/取餐 等变体，只有明确 food 才算取餐
             val type = when (typeStr.trim().lowercase()) {
                 "pickup_food", "food", "取餐" -> CodeExtractor.CodeType.pickup_food
@@ -291,21 +291,25 @@ object AIExtractor {
             if (CodeValidator.isContentNoise(code)) continue
             // 格式白名单（复用 CodeExtractor 规则单一来源）；短取餐码跳过格式白名单但已过内容检查
             if (!shortFood && !CodeValidator.isValidPickupCode(code)) continue
-            // isExcluded：排除模式（手机号/金额/运单号等）+ 自学习排除词
-            if (CodeValidator.isExcluded(code)) continue
+            // isExcluded：排除模式（手机号/金额/运单号等）+ 自学习排除词（短取餐码传 allowCustomFormat=true 避免被二次拦截）
+            if (CodeValidator.isExcluded(code, allowCustomFormat = shortFood)) continue
             results.add(
                 AIResult(
                     code = code,
                     type = type,
-                    source = r.optString("source", "unknown").ifBlank { "unknown" }.take(20),
-                    address = r.optString("address", "").replace(Regex("\\s+"), " ").trim().take(80),
-                    station = r.optString("station", "").replace(Regex("\\s+"), " ").trim().take(30),
-                    cabinet = r.optString("cabinet", "").replace(Regex("\\s+"), " ").trim().take(20)
+                    source = r.optStringSafe("source", "unknown").ifBlank { "unknown" }.take(20),
+                    address = r.optStringSafe("address", "").replace(Regex("\\s+"), " ").trim().take(80),
+                    station = r.optStringSafe("station", "").replace(Regex("\\s+"), " ").trim().take(30),
+                    cabinet = r.optStringSafe("cabinet", "").replace(Regex("\\s+"), " ").trim().take(20)
                 )
             )
         }
         return results
     }
+
+    /** Android 的 JSONObject.optString 遇到 JSON null 会返回字面量 "null"，必须先判 isNull。 */
+    private fun JSONObject.optStringSafe(key: String, fallback: String = ""): String =
+        if (isNull(key)) fallback else optString(key, fallback)
 
     /** 发一次 POST；返回 (HTTP 码, 正文)。异常由调用方处理。 */
     private fun postJson(json: String, apiKey: String, apiBaseUrl: String, readTimeoutMs: Int): Pair<Int, String> {

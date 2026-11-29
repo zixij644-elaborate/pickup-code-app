@@ -44,10 +44,10 @@ object SavedAddressMatcher {
 
         if (keys.isEmpty()) return null
 
-        lines.forEachIndexed { idx, line ->
-            val text = line.text
-            val hit = keys.firstOrNull { (k, _) -> text.contains(k, ignoreCase = true) }
-            if (hit != null) return Match(hit.second, hit.first, idx)
+        // 最长关键词优先（跨行全局比较）：避免第 0 行的短词（如「丰巢」）压过第 2 行的长精确词（如「丰巢快递柜(XX路店)」）
+        for ((k, fullName) in keys) {
+            val idx = lines.indexOfFirst { it.text.contains(k, ignoreCase = true) }
+            if (idx >= 0) return Match(fullName, k, idx)
         }
         return null
     }

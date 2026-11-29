@@ -68,6 +68,7 @@ class SmsReceiver : BroadcastReceiver() {
         App.appScope.launch {
             try {
                 // H5: goAsync 必须限时完成（广播接收器超时会被系统回收），8s 未完成即放弃，finally 仍会 finish
+                val startMs = System.currentTimeMillis()
                 withTimeoutOrNull(8000) {
                     val settings = AppPreferences.observe(context).first()
                     if (!settings.enableSmsReceive) return@withTimeoutOrNull
@@ -83,7 +84,6 @@ class SmsReceiver : BroadcastReceiver() {
                         Log.w(TAG, "短信含身份码/出库码特征，跳过识别")
                         return@withTimeoutOrNull
                     }
-                    val startMs = System.currentTimeMillis()
                     val results = CodeExtractor.extract(lines, context = context, source = "sms")
                     // 逐类型过滤：用户单独关闭「取餐码」/「取件码」时，该类型短信不得入库+通知
                     // （与无障碍路径 isTypeEnabled、分享路径 isTypeDisabled 行为对齐）
@@ -92,18 +92,18 @@ class SmsReceiver : BroadcastReceiver() {
                         .toMutableList()
 
                     // AI 补识别（与无障碍/分享路径对齐）：正则漏掉的码（如兔喜 7-2914）由 AI 补上。
-                    // 广播限时 8s——AI 只等「剩余预算」：正则没结果时多等一会（AI 是唯一希望），
-                    // 有结果时少等；超时/失败直接用正则结果，绝不拖死短信识别。
-                    // AI 补识别（与无障碍/分享路径对齐）：正则漏掉的码（如兔喜 7-2914）由 AI 补上。
-                    // 短信没有图片，只能走文本通道；AI 返回的地址/柜号同样用于后续填空。
+                    // 广播限时 8s——为后续 finalize 落库+通知至少预留 2s；正则已有结果时缩短 AI 等待上限。
                     val aiAddressHints = mutableMapOf<String, String>()
                     val aiCabinetHints = mutableMapOf<String, String>()
                     if (settings.enableAI && settings.apiKey.isNotBlank()) {
                         val elapsed = System.currentTimeMillis() - startMs
-                        val budget = (8000L - elapsed - 1500L).coerceIn(1500L, 6000L)
-                        val aiRes = withTimeoutOrNull(budget) {
-                            AIExtractor.extract(allText, settings.apiKey, settings.apiBaseUrl, settings.apiModel)
-                        }
+                        val maxAiBudget = if (allResults.isEmpty()) 4500L else 2500L
+                        val budget = (8000L - elapsed - 2000L).coerceIn(0L, maxAiBudget)
+                        val aiRes = if (budget >= 800L) {
+                            withTimeoutOrNull(budget) {
+                                AIExtractor.extract(allText, settings.apiKey, settings.apiBaseUrl, settings.apiModel)
+                            }
+                        } else null
                         if (aiRes != null) {
                             if (aiRes.error != null) Log.w(TAG, "AI 识别失败: ${aiRes.error}")
                             Log.i(TAG, "AI 返回 ${aiRes.results.size} 条（文本通道）")

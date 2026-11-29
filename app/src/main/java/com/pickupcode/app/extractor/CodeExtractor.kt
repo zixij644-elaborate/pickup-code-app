@@ -365,21 +365,25 @@ object CodeExtractor {
             }
         }
 
+        val foodPrefixKw = setOf("取餐码", "取餐号", "取单码", "取单号", "排号")
         val prefixKw = listOf("取餐码", "取餐号", "取单码", "取单号", "取件码", "取货码", "排号", "提取码")
         for (i in lines.indices) {
-            if (prefixKw.any { lines[i].text.contains(it, ignoreCase = true) } && i + 1 < lines.size) {
+            val matchedKw = prefixKw.firstOrNull { lines[i].text.contains(it, ignoreCase = true) }
+            if (matchedKw != null && i + 1 < lines.size) {
+                // 本行已经提取出强前缀码值（如「取件码: 3-1-4035」）时，不再把下一行（日期/时间/金额等）当跨行码
+                if (candidates.any { it.strong && lines[i].text.contains(it.code) }) continue
                 val nextLine = lines[i + 1].text.trim()
                 // 下一行是订单页 UI 文案（如"202 查看订单详情>"）时不走跨行前缀路径，避免抓错行
                 if (NEXT_LINE_UI_NOISE.containsMatchIn(nextLine)) continue
                 // Match pure numbers or letter-dash-number codes on the next line
                 val nextMatch = nextLineCode.find(nextLine)
                 if (nextMatch != null && !hasAdjacentNoise(nextLine, nextMatch) &&
-                    isValidStrongContextCode(nextMatch.groupValues[1].trim('-'))) {
+                    isValidStrongContextCode(nextMatch.groupValues[1].trim('-'), context)) {
                     val code = nextMatch.groupValues[1].trim('-')
-                    val isFood = lines[i].text.contains("餐") || lines[i].text.contains("单")
+                    val isFood = matchedKw in foodPrefixKw
                     candidates.add(Candidate(code,
                         if (isFood) CodeType.pickup_food else CodeType.pickup_parcel,
-                        SCORE_PREFIXED, sourceFromLine(lines[i], if (isFood) "取餐码" else "取件码", lines, allText), strong = true))
+                        SCORE_PREFIXED, sourceFromLine(lines[i], matchedKw, lines, allText), strong = true))
                 }
             }
         }
@@ -611,20 +615,16 @@ object CodeExtractor {
         }
         val seen = mutableSetOf<String>()
         val results = mutableListOf<ExtractedCode>()
+        // 先按分数/强上下文门槛过滤，再做子串消除：避免低分长数字噪声（如 912345）反向淘汰高分强取餐码（如 123）。
+        val top = candidates.maxOfOrNull { it.score } ?: 0f
+        val passed = candidates.filter { it.strong || it.score >= top * STRONG_PASS_RATIO }
         // 子串消除（真机日志对照分析新增）：OCR 截断/规则重叠会产生"长码的子串"（如 3-6-403 是 3-6-4035 的子串、
         // 3-7-4162 的子串 7-4162），只保留最长者，避免短残码入库
-        val byLen = candidates.sortedByDescending { it.code.length }
+        val byLen = passed.sortedByDescending { it.code.length }
         val keptCands = byLen.filter { c -> byLen.none { o -> o !== c && c.code in o.code && o.code.length > c.code.length } }
-        // 阈值基准必须是"最高分候选"：keptCands 是按**码长**排序的（为上面子串消除服务），
-        // 取 firstOrNull() 会拿到"最长候选"的分数 —— 同屏只要有个低分长数字码，阈值就被拉低，
-        // 本应被 top×STRONG_PASS_RATIO 淘汰的纯数字噪声会全部放行，且输出顺序也按码长而非分数。
-        val top = keptCands.maxOfOrNull { it.score } ?: 0f
         for (c in keptCands.sortedByDescending { it.score }) {
             if (c.code in seen) continue; seen.add(c.code)
-            // 修复多通知同屏漏识别：强上下文证据码(PREFIXED/凭条/段式)不过 top×0.75 阈值，
-            // 只对无证据的弱候选(纯数字噪声)做 top×0.75 过滤，避免高分码拖死同屏次高分真实码。
-            if (c.strong || c.score >= top * STRONG_PASS_RATIO)
-                results.add(ExtractedCode(c.code, c.type, c.source, (c.score / SCORE_PREFIXED).coerceIn(0f, 1f)))
+            results.add(ExtractedCode(c.code, c.type, c.source, (c.score / SCORE_PREFIXED).coerceIn(0f, 1f)))
         }
         // B3: 仅对真正进入结果的码刷新对应已学规则的 lastUsedAt（幽灵匹配不再续命）
         if (context != null) {
@@ -673,15 +673,15 @@ object CodeExtractor {
      * 强前缀时 2-3 位纯数字是真实取餐码（蜜雪/瑞幸常见，README 已声明 123 覆盖）——
      * 此处放行 2-3 位纯数字，但仍过内容噪声检查（全 0 全 1/递增/连号等一律拒绝）。
      */
-    private fun isValidStrongContextCode(code: String): Boolean {
+    private fun isValidStrongContextCode(code: String, context: Context? = null): Boolean {
         val c = code.trim()
         if (c.isBlank() || c.length > 12) return false
         // OCR 常在码尾粘入字母（如 3-1-403x 应为 3-1-4035）：合法格式全部以数字结尾，尾部字母一律拒绝
         if (c.last().isLetter()) return false
         return if (c.all { it.isDigit() } && c.length in 2..3) {
-            !CodeValidator.isContentNoise(c)
+            !CodeValidator.isContentNoise(c) && !PatternLearner.isLearnedExcluded(c, context)
         } else {
-            !isExcluded(c)
+            !isExcluded(c, context)
         }
     }
 

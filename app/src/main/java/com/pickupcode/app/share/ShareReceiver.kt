@@ -220,22 +220,29 @@ object ShareReceiver {
             return
         }
 
+        val appCtx = context.applicationContext
         scope.launch {
-            val settings = withContext(Dispatchers.IO) {
-                AppPreferences.observe(context).first()
+            try {
+                val settings = withContext(Dispatchers.IO) {
+                    AppPreferences.observe(appCtx).first()
+                }
+                val isShare = action == Intent.ACTION_SEND
+                val isProcessText = action == Intent.ACTION_PROCESS_TEXT
+                if (isShare && !settings.enableIntentReceive) {
+                    Log.d(TAG, "Intent receive disabled, skip")
+                    return@launch
+                }
+                if (isProcessText && !settings.enableShareDetection) {
+                    Log.d(TAG, "Share detection disabled, skip")
+                    return@launch
+                }
+                Log.d(TAG, "Received: action=$action, type=${intent.type}")
+                dispatch(appCtx, intent, isProcessText, scope)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "分享处理异常", e)
             }
-            val isShare = action == Intent.ACTION_SEND
-            val isProcessText = action == Intent.ACTION_PROCESS_TEXT
-            if (isShare && !settings.enableIntentReceive) {
-                Log.d(TAG, "Intent receive disabled, skip")
-                return@launch
-            }
-            if (isProcessText && !settings.enableShareDetection) {
-                Log.d(TAG, "Share detection disabled, skip")
-                return@launch
-            }
-            Log.d(TAG, "Received: action=$action, type=${intent.type}")
-            dispatch(context, intent, isProcessText, scope)
         }
     }
 
@@ -289,10 +296,13 @@ object ShareReceiver {
         var coupons: List<CouponDetector.CouponResult> = emptyList()
         var ocrError = false
         try {
+            val settings = withContext(Dispatchers.IO) { AppPreferences.observe(context).first() }
             withContext(Dispatchers.Default) {
                 try {
                     lines = OCREngine.recognize(bitmap)
-                    coupons = CouponDetector.detect(bitmap)
+                    if (settings.enableCouponCodes) {
+                        coupons = CouponDetector.detect(bitmap)
+                    }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -315,14 +325,11 @@ object ShareReceiver {
             }
 
             // AI 图片通道：必须在 recycle 之前把图压成 base64（用户要求「发给 AI 的是照片」）。
-            // 只有 AI 已启用且「AI 读取图片」开着时才压，避免白耗 CPU。
-            val aiImage: String? = run {
-                val st = withContext(Dispatchers.IO) { AppPreferences.observe(context).first() }
-                if (st.enableAI && st.enableAiImage) {
-                    withContext(Dispatchers.IO) { ImageUtils.toBase64JpegForAi(bitmap) }
-                } else {
-                    null
-                }
+            // 只有 AI 已启用、配置了 API Key、开启「AI 读取图片」且无券码时才压，避免白耗 CPU。
+            val aiImage: String? = if (coupons.isEmpty() && settings.enableAI && settings.enableAiImage && settings.apiKey.isNotBlank()) {
+                withContext(Dispatchers.IO) { ImageUtils.toBase64JpegForAi(bitmap) }
+            } else {
+                null
             }
 
             // 识别到结果才保存共享图片（详情页截图用）
@@ -380,6 +387,7 @@ object ShareReceiver {
             }
         }
 
+        var aiUsedImage = false
         // 识别到券码后互斥：不再做取餐码/取件码的识别与标注（避免券码+OCR码重复/误标）
         if (!hasCoupon) {
             // 正则主路径先行（问题3：分享路径接入 AI，但不阻塞）
@@ -438,6 +446,7 @@ object ShareReceiver {
                             ).show()
                         }
                     }
+                    aiUsedImage = aiRes.usedImage
                     Log.i(TAG, "AI 返回 ${aiRes.results.size} 条（图片通道=${aiRes.usedImage}）" +
                         (if (BuildConfig.DEBUG) ": " + aiRes.results.joinToString { "${it.code}(${it.type})@${it.address}" } else ""))
                     val mergedPairs = allResults.map { it.code to it.type }.toMutableList()
@@ -469,6 +478,9 @@ object ShareReceiver {
 
         if (allResults.isEmpty()) {
             Log.d(TAG, "最终识别结果为空 —— 正则与 AI 均未产出可入库的码（详见上方逐条候选日志）")
+            if (screenshotPath.isNotBlank()) {
+                withContext(Dispatchers.IO) { runCatching { java.io.File(screenshotPath).delete() } }
+            }
             return
         }
 
@@ -486,7 +498,7 @@ object ShareReceiver {
             shareSourceName = shareSourceName,
             aiAddressHints = aiAddressHints,
             aiCabinetHints = aiCabinetHints,
-            aiUsedImage = !aiImageBase64.isNullOrBlank(),
+            aiUsedImage = aiUsedImage,
             repo = db.repository
         )
         // 通知（同码同 type 已存在 → 重复提示；否则正常通知）
