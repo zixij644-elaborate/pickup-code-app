@@ -291,6 +291,7 @@ object CodeNotificationManager {
             return
         }
         try {
+            createChannels(context)
             val style = typeStyle(type)
             val pendingIntent = launchPendingIntent(context)
             val (title, text) = if (kind == KIND_EXPIRY) {
@@ -303,6 +304,7 @@ object CodeNotificationManager {
                 .setContentTitle(title)
                 .setContentText(text)
                 .setAutoCancel(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setContentIntent(pendingIntent)
                 .build()
@@ -353,6 +355,7 @@ object CodeNotificationManager {
         ) {
             return
         }
+        createChannels(context)
         val style = typeStyle(type)
         val channelId = style.channelId
         val iconLabel = style.iconLabel
@@ -365,6 +368,7 @@ object CodeNotificationManager {
             .setContentText("$source · 点击整理去重（共 ${dupGroupCount} 组重复）")
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
 

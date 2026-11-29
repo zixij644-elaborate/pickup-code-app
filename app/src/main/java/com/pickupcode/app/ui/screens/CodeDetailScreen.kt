@@ -227,15 +227,18 @@ fun CodeDetailScreen(
                         }
                     })
 
-                // C2: 常用取件点提示（优先读首页预热的内存缓存，避免首帧缺席、1~2 帧后突然插入顶开下方布局）
-                val freqCacheReady = remember(item.pickupAddress) { CommonStationStore.isPickupPointsCacheReady() }
+                // C2: 常用取件点提示（优先读首页预热的内存缓存，避免首帧缺席、1~2 帧后突然插入顶开下方布局；
+                // 编辑地址后也会在 producer 重跑时同步刷新）
                 val cachedFreq = remember(item.pickupAddress) {
-                    if (freqCacheReady) CommonStationStore.peekFrequentPickupPoint(item.pickupAddress) else null
+                    if (CommonStationStore.isPickupPointsCacheReady()) {
+                        CommonStationStore.peekFrequentPickupPoint(item.pickupAddress)
+                    } else null
                 }
                 val freqPoint by produceState<CommonStationStore.PickupPoint?>(cachedFreq, item.pickupAddress) {
-                    if (!freqCacheReady) {
-                        val point = withContext(Dispatchers.IO) { CommonStationStore.isFrequentPickupPoint(ctx, item.pickupAddress) }
-                        value = point
+                    value = if (CommonStationStore.isPickupPointsCacheReady()) {
+                        CommonStationStore.peekFrequentPickupPoint(item.pickupAddress)
+                    } else {
+                        withContext(Dispatchers.IO) { CommonStationStore.isFrequentPickupPoint(ctx, item.pickupAddress) }
                     }
                 }
                 val freq = freqPoint  // 捕获局部值，便于智能转换
@@ -402,33 +405,36 @@ fun CodeDetailScreen(
             Text(formatTimestamp(item.timestamp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             if (item.isActive) {
+                val appCtx = ctx.applicationContext
                 val confirmAll: () -> Unit = {
                     if (!confirmState.codeConfirmed && !confirmState.codeIncorrect) {
                         confirmState = confirmState.copy(codeConfirmed = true)
-                        PatternLearner.setCodeConfirmed(ctx, item.id, true)
-                        scope.launch(Dispatchers.IO) {
-                            PatternLearner.recordVerified(ctx, CodeValidator.getPatternId(item.code))
-                            PatternLearner.learnFromConfirmedCode(ctx, item.code, item.type)
+                        PatternLearner.setCodeConfirmed(appCtx, item.id, true)
+                        com.pickupcode.app.App.appScope.launch(Dispatchers.IO) {
+                            PatternLearner.recordVerified(appCtx, CodeValidator.getPatternId(item.code))
+                            PatternLearner.learnFromConfirmedCode(appCtx, item.code, item.type)
                         }
                     }
                     if (!confirmState.sourceConfirmed && !confirmState.sourceIncorrect) {
                         confirmState = confirmState.copy(sourceConfirmed = true)
-                        PatternLearner.setSourceConfirmed(ctx, item.id, true)
-                        scope.launch(Dispatchers.IO) { PatternLearner.recordSourceMatch(ctx, item.source) }
+                        PatternLearner.setSourceConfirmed(appCtx, item.id, true)
+                        com.pickupcode.app.App.appScope.launch(Dispatchers.IO) { PatternLearner.recordSourceMatch(appCtx, item.source) }
                     }
                     if (item.pickupAddress.isNotBlank() && !confirmState.addrConfirmed && !confirmState.addrIncorrect) {
                         confirmState = confirmState.copy(addrConfirmed = true)
-                        PatternLearner.setAddrConfirmed(ctx, item.id, true)
-                        scope.launch(Dispatchers.IO) { PatternLearner.recordAddressVerified(ctx, item.pickupAddress, 1.0f) }
+                        PatternLearner.setAddrConfirmed(appCtx, item.id, true)
+                        com.pickupcode.app.App.appScope.launch(Dispatchers.IO) { PatternLearner.recordAddressVerified(appCtx, item.pickupAddress, 1.0f) }
                     }
                 }
                 if (onMarkDone != null) {
                     Button(
                         onClick = {
                             confirmAll()
-                            // C2: 标记已取时把取件地址登记为常用取件点（IO 线程写盘，避免主线程同步 IO）
+                            // C2: 标记已取时把取件地址登记为常用取件点（挂到 App.appScope，避免 onMarkDone→onBack 销毁页面取消 IO）
                             if (item.pickupAddress.isNotBlank()) {
-                                scope.launch(Dispatchers.IO) { CommonStationStore.registerPickupPoint(ctx, item.pickupAddress) }
+                                com.pickupcode.app.App.appScope.launch(Dispatchers.IO) {
+                                    CommonStationStore.registerPickupPoint(appCtx, item.pickupAddress)
+                                }
                             }
                             onMarkDone(item.id)
                         },

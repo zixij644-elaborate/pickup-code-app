@@ -56,8 +56,9 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun TrashScreen(onBack: () -> Unit) {
     val context = LocalContext.current
-    val db = AppDatabase.getInstance(context)
-    val trashHistory by db.repository.observeTrash().collectAsState(initial = emptyList())
+    val db = remember { AppDatabase.getInstance(context) }
+    val trashFlow = remember { db.repository.observeTrash() }
+    val trashHistory by trashFlow.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
 
     Scaffold(

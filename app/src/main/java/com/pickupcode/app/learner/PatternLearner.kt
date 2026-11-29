@@ -664,11 +664,13 @@ object PatternLearner {
     private const val AUTO_APPLY_THROTTLE_MS = 6L * 60 * 60 * 1000 // 6h
     private const val TOUCH_THROTTLE_MS = 60L * 1000 // B3 touch 节流：1 分钟内不重复全量写盘
 
-    /** A1: 停用/启用某条已学规则。 */
+    /** A1: 停用/启用某条已学规则（手动重新启用时清零 badCount，解除自动停用锁）。 */
     fun setRuleEnabled(context: Context, regex: String, enabled: Boolean) {
         synchronized(learnedRulesLock) {
             val rules = getLearnedPatterns(context).map {
-                if (it.regex == regex) it.copy(enabled = enabled) else it
+                if (it.regex == regex) {
+                    it.copy(enabled = enabled, badCount = if (enabled) 0 else it.badCount)
+                } else it
             }
             saveLearnedPatterns(context, rules)
         }

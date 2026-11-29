@@ -113,7 +113,7 @@ class MainActivity : ComponentActivity() {
 
             BackHandler(enabled = screen != Screen.Home) {
                 currentScreen = when (screen) {
-                    Screen.SavedAddress, Screen.Rules -> Screen.Settings.name
+                    Screen.SavedAddress, Screen.Rules, Screen.Stats -> Screen.Settings.name
                     else -> Screen.Home.name
                 }
             }
@@ -197,7 +197,7 @@ class MainActivity : ComponentActivity() {
                                         onBack = { currentScreen = Screen.Home.name }
                                     )
                                     Screen.Stats -> StatsScreen(
-                                        onBack = { currentScreen = Screen.Home.name }
+                                        onBack = { currentScreen = Screen.Settings.name }
                                     )
                                     Screen.Dedup -> DedupScreen(
                                         onBack = { currentScreen = Screen.Home.name }
@@ -373,9 +373,10 @@ class MainActivity : ComponentActivity() {
             contentResolver,
             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         ) ?: return false
-        // split + 精确比对包名/服务类名，避免 contains 模糊匹配误判
-        val target = "$packageName/${PickupCodeAccessibilityService::class.java.name}"
-        return enabledServices.split(':').any { it.trim() == target }
+        val target = android.content.ComponentName(this, PickupCodeAccessibilityService::class.java)
+        return enabledServices.split(':').any {
+            android.content.ComponentName.unflattenFromString(it.trim()) == target
+        }
     }
 
     /** 开屏异步检测更新：延后到首帧之后再发请求，避免冷启动期初始化网络栈抢占资源。 */

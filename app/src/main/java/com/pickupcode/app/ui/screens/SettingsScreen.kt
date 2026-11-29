@@ -386,21 +386,24 @@ private fun SettingsMainContent(
                         onClick = {
                             checking = true
                             sc.scope.launch {
-                                when (val result = com.pickupcode.app.util.UpdateChecker.checkLatest(BuildConfig.VERSION_NAME)) {
-                                    is com.pickupcode.app.util.UpdateChecker.CheckResult.Available -> {
-                                        upStatus = "发现新版本 v${result.release.versionName}"
-                                        foundRelease = result.release
+                                val result = com.pickupcode.app.util.UpdateChecker.checkLatest(BuildConfig.VERSION_NAME)
+                                withContext(Dispatchers.Main) {
+                                    when (result) {
+                                        is com.pickupcode.app.util.UpdateChecker.CheckResult.Available -> {
+                                            upStatus = "发现新版本 v${result.release.versionName}"
+                                            foundRelease = result.release
+                                        }
+                                        com.pickupcode.app.util.UpdateChecker.CheckResult.UpToDate -> {
+                                            upStatus = "当前已是最新版本"
+                                        }
+                                        is com.pickupcode.app.util.UpdateChecker.CheckResult.Error -> {
+                                            val msg = "检查失败: ${result.message}"
+                                            upStatus = msg
+                                            Toast.makeText(sc.ctx, msg, Toast.LENGTH_SHORT).show()
+                                        }
                                     }
-                                    com.pickupcode.app.util.UpdateChecker.CheckResult.UpToDate -> {
-                                        upStatus = "当前已是最新版本"
-                                    }
-                                    is com.pickupcode.app.util.UpdateChecker.CheckResult.Error -> {
-                                        val msg = "检查失败: ${result.message}"
-                                        upStatus = msg
-                                        Toast.makeText(sc.ctx, msg, Toast.LENGTH_SHORT).show()
-                                    }
+                                    checking = false
                                 }
-                                checking = false
                             }
                         }
                     )
@@ -1349,11 +1352,13 @@ private fun DebouncedKeyField(
     val saveJob = remember { mutableStateOf<Job?>(null) }
     val latestText = remember { mutableStateOf(text) }
     latestText.value = text
+    val latestCommittedValue by rememberUpdatedState(value)
+    val latestOnCommit by rememberUpdatedState(onCommit)
     DisposableEffect(Unit) {
         onDispose {
             saveJob.value?.cancel()
-            if (latestText.value != value) {
-                onCommit(latestText.value)
+            if (latestText.value != latestCommittedValue) {
+                latestOnCommit(latestText.value)
             }
         }
     }

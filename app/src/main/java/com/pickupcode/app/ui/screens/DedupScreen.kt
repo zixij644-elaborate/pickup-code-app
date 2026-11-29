@@ -90,7 +90,8 @@ fun DedupScreen(onBack: () -> Unit) {
 private fun DuplicateGroupCard(entries: List<CodeHistory>, onChanged: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val db = AppDatabase.getInstance(context)
+    val db = remember { AppDatabase.getInstance(context) }
+    var busy by remember(entries) { mutableStateOf(false) }
     if (entries.isEmpty()) return
     val code = entries.first().code
     val type = entries.first().type
@@ -122,14 +123,27 @@ private fun DuplicateGroupCard(entries: List<CodeHistory>, onChanged: () -> Unit
                     Column(Modifier.weight(1f)) {
                         Text("${e.source} · ${formatDedupTime(e.timestamp)}", style = MaterialTheme.typography.bodySmall)
                     }
-                    TextButton(onClick = {
-                        scope.launch(Dispatchers.IO) {
-                            // 保留这一条，批量删除其他重复（一次性事务，避免逐条删中断残留）
-                            val toDelete = entries.filterIndexed { i, _ -> i != idx }.map { it.id }
-                            if (toDelete.isNotEmpty()) db.repository.deleteByIds(toDelete)
-                            onChanged()
+                    TextButton(
+                        enabled = !busy,
+                        onClick = {
+                            if (busy) return@TextButton
+                            busy = true
+                            scope.launch {
+                                try {
+                                    // 保留这一条，批量删除其他重复（一次性事务，避免逐条删中断残留）
+                                    val toDelete = entries.filterIndexed { i, _ -> i != idx }.map { it.id }
+                                    if (toDelete.isNotEmpty()) {
+                                        kotlinx.coroutines.withContext(Dispatchers.IO) {
+                                            db.repository.deleteByIds(toDelete)
+                                        }
+                                    }
+                                    onChanged()
+                                } finally {
+                                    busy = false
+                                }
+                            }
                         }
-                    }) { Text("保留这条", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
+                    ) { Text("保留这条", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
                 }
             }
         }

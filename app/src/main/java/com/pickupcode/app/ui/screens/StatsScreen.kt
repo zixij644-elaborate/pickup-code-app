@@ -58,12 +58,12 @@ fun StatsScreen(onBack: () -> Unit) {
 
     LaunchedEffect(Unit) {
         try {
+            // 先执行 autoApply，确保新晋升的规则与更新后的建议列表立刻可见
+            withContext(Dispatchers.IO) { PatternLearner.autoApply(context) }
             stats = withContext(Dispatchers.IO) { PatternLearner.getStats(context) }
             suggestions = withContext(Dispatchers.IO) { PatternLearner.getSuggestions(context) }
             learnedRules = withContext(Dispatchers.IO) { PatternLearner.getLearnedPatterns(context) }
             dailyStats = withContext(Dispatchers.IO) { DailyStats.getDailyStats(context) }
-            // Trigger auto-apply on view
-            withContext(Dispatchers.IO) { PatternLearner.autoApply(context) }
         } catch (e: Exception) {
             stats = null
             Log.e("StatsScreen", "加载统计失败", e)
@@ -297,9 +297,11 @@ private fun SuggestionsCard(suggestions: List<PatternSuggestion>, onCleared: (Bo
             text = { Text("这会删除所有未识别的 OCR 文本记录，系统将重新从零开始学习。") },
             confirmButton = {
                 TextButton(onClick = {
-                    scope.launch(Dispatchers.IO) { PatternLearner.clearUnmatched(context) }
                     showClearDialog = false
-                    onCleared(true)
+                    scope.launch {
+                        withContext(Dispatchers.IO) { PatternLearner.clearUnmatched(context) }
+                        onCleared(true)
+                    }
                 }) { Text("确认清除", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {

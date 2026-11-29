@@ -1,8 +1,9 @@
 package com.pickupcode.app.service
 
-import android.accessibilityservice.AccessibilityServiceInfo
-import android.content.Context
+import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Intent
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -10,6 +11,7 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Log
 import android.widget.Toast
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * 快捷设置磁贴：点击 → 触发截图识别。
@@ -52,7 +54,7 @@ class PickupCodeTileService : TileService() {
             //    延迟复查 1.5s——binding 建立好了就直接触发；仍没连上才明示并引导重开
             enabledInSettings && !reallyConnected -> {
                 Log.w(TAG_TILE, "无障碍服务设置开启但未连接，延迟复查 1.5s")
-                stateExecutor.execute {
+                runOnStateExecutor {
                     var reconnected = false
                     for (i in 0 until 3) {
                         try { Thread.sleep(500) } catch (_: InterruptedException) { break }
@@ -84,7 +86,17 @@ class PickupCodeTileService : TileService() {
 
     private fun startAccessibilitySettings() {
         try {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val pi = PendingIntent.getActivity(
+                    this, 0, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                startActivityAndCollapse(pi)
+            } else {
+                @Suppress("DEPRECATION")
+                startActivityAndCollapse(intent)
+            }
         } catch (e: Exception) {
             Log.e(TAG_TILE, "打开无障碍设置失败: ${e.message}")
         }
@@ -95,26 +107,30 @@ class PickupCodeTileService : TileService() {
         val enabledServices = Settings.Secure.getString(
             contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         ) ?: return false
-        // split + 精确比对包名+服务类名，避免 contains 模糊匹配误判（M4/MainActivity低危项同源）
-        val target = "$packageName/${PickupCodeAccessibilityService::class.java.name}"
-        return enabledServices.split(':').any { it.trim() == target }
+        val target = ComponentName(this, PickupCodeAccessibilityService::class.java)
+        return enabledServices.split(':').any {
+            ComponentName.unflattenFromString(it.trim()) == target
+        }
+    }
+
+    private fun runOnStateExecutor(task: () -> Unit) {
+        if (stateExecutor.isShutdown) return
+        try {
+            stateExecutor.execute(task)
+        } catch (_: RejectedExecutionException) {
+            // 服务销毁竞态下静默丢弃
+        }
     }
 
     private var listenGeneration = 0
 
     override fun onStartListening() {
         super.onStartListening()
-        // 磁贴可用态以「服务真实连接」为准（Low-2 基础上再收紧一层）：
-        // 避免设置字符串显示开启但服务实际被杀时磁贴仍亮着 → 点击静默无反应。
-        // 冷启动竞态修复：进程被杀后拉开面板，无障碍服务 binding 可能尚未建立（系统异步重连），
-        // 立刻查会误判"未连接"→磁贴灰一整天（只在下次开面板才刷新）。因此分 0s/1.5s/3s 三拍复查。
-        // 注意：灰态用 STATE_INACTIVE 而非 UNAVAILABLE——vivo 等 ROM 上 UNAVAILABLE 磁贴点击不回调 onClick，
-        // 用户会"点了没有任何反应"；INACTIVE 保持可点，onClick 三分支负责引导。
         val gen = ++listenGeneration
         for (delayMs in longArrayOf(0L, 1500L, 3000L)) {
             mainHandler.postDelayed({
-                if (gen != listenGeneration) return@postDelayed // 新一次 onStartListening 已接管，丢弃旧结果
-                stateExecutor.execute {
+                if (gen != listenGeneration) return@postDelayed
+                runOnStateExecutor {
                     val ok = isEnabledInSettings() && PickupCodeAccessibilityService.connected
                     mainHandler.post {
                         if (gen != listenGeneration) return@post
@@ -131,6 +147,12 @@ class PickupCodeTileService : TileService() {
         }
     }
 
+    override fun onStopListening() {
+        ++listenGeneration
+        mainHandler.removeCallbacksAndMessages(null)
+        super.onStopListening()
+    }
+
     private fun toast(msg: String, long: Boolean = false) {
         try {
             val duration = if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
@@ -141,7 +163,9 @@ class PickupCodeTileService : TileService() {
     }
 
     override fun onDestroy() {
-        stateExecutor.shutdown()
+        ++listenGeneration
+        mainHandler.removeCallbacksAndMessages(null)
+        stateExecutor.shutdownNow()
         super.onDestroy()
     }
 

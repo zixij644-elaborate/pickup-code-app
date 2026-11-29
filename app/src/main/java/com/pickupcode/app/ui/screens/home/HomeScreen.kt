@@ -125,7 +125,7 @@ fun HomeScreen(
     }
     val yesterdayStart = todayStart - 24 * 60 * 60 * 1000
 
-    val grouped: Map<String, List<CodeHistory>> = remember(filteredHistory) {
+    val grouped: Map<String, List<CodeHistory>> = remember(filteredHistory, todayStart) {
         filteredHistory.groupBy { item ->
             when {
                 item.timestamp >= todayStart -> "今天"
