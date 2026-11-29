@@ -113,6 +113,13 @@ android {
         compose = true
         buildConfig = true
     }
+
+    // 压缩 APK 内的原生动态库（.so），显著减小分发包体积（ML Kit OCR 的 .so 默认 STORE 占 ~10.5 MB）
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
 }
 
 // Room schema 导出目录：配合 @Database(exportSchema = true) 生成版本化 schema JSON，
@@ -137,8 +144,8 @@ dependencies {
 
     // ML Kit Text Recognition (offline, free)
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
-    // ML Kit Barcode Scanning (bundled, offline, detects+decodes QR/barcode)
-    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    // ZXing Core（纯 Java 二维码解码，替代 5.5MB 的 ML Kit barcode-scanning）
+    implementation("com.google.zxing:core:3.5.3")
 
     // EXIF 旋转（ImageUtils.decodeSampledBitmap 用 ExifInterface.rotationDegrees）。
     // 该库由 ML Kit 的 vision-common 传递引入，并被其 strictly 锁在 1.0.0（升级会与 ML Kit 约束冲突）；
