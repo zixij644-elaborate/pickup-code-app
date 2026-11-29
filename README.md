@@ -7,20 +7,19 @@
 [![Latest release](https://img.shields.io/github/v/release/zixij644-elaborate/pickup-code-app)](https://github.com/zixij644-elaborate/pickup-code-app/releases/latest)
 
 <div align="center">
-  <img src="screenshots/home.jpg" width="30%" alt="主页：取件码/取餐码列表与筛选" />
-  <img src="screenshots/detail.jpg" width="30%" alt="详情页：标题栏可一键跳转身份码" />
-  <img src="screenshots/identity-code.jpg" width="30%" alt="身份码：淘宝/菜鸟/拼多多一键打开" />
-  <img src="screenshots/settings.jpg" width="30%" alt="设置：识别与验证服务逐项可开关" />
+  <img src="screenshots/home.jpg" width="31%" alt="主页：默认按地址聚合、单行筛选滑块与顶栏身份码直达" />
+  <img src="screenshots/detail.jpg" width="31%" alt="详情页：大圆角卡片、一键导航与顶栏身份码" />
+  <img src="screenshots/settings.jpg" width="31%" alt="设置：大圆角分组卡片、置顶灵敏度与二级子页" />
 </div>
 
 ## 下载
 
-到 [Releases](https://github.com/zixij644-elaborate/pickup-code-app/releases/latest) 下载对应架构的 APK：
+到 [Releases](https://github.com/zixij644-elaborate/pickup-code-app/releases/latest) 下载对应架构的 APK（v1.1.5 起已完成瘦身，`arm64` 约 8.5 MB）：
 
-| 版本 | 适用设备 | 直链 |
-|---|---|---|
-| app-arm64-v8a-release.apk | 大部分新手机（含 vivo/小米等 arm64 机型） | [下载](https://github.com/zixij644-elaborate/pickup-code-app/releases/latest/download/app-arm64-v8a-release.apk) |
-| app-armeabi-v7a-release.apk | 较老 32 位设备 | [下载](https://github.com/zixij644-elaborate/pickup-code-app/releases/latest/download/app-armeabi-v7a-release.apk) |
+| 版本 | 适用设备 | 约大小 | 直链 |
+|---|---|---:|---|
+| app-arm64-v8a-release.apk | 大部分新手机（含 vivo/小米等 arm64 机型） | ~8.5 MB | [下载](https://github.com/zixij644-elaborate/pickup-code-app/releases/latest/download/app-arm64-v8a-release.apk) |
+| app-armeabi-v7a-release.apk | 较老 32 位设备 | ~7.6 MB | [下载](https://github.com/zixij644-elaborate/pickup-code-app/releases/latest/download/app-armeabi-v7a-release.apk) |
 
  > 不确定选哪个？近几年的手机基本都是 arm64-v8a。每个 Release 都附带 SHA-256 校验文件。
 
@@ -41,11 +40,16 @@
 ## 功能
 
 ### 核心识别
-- **七种触发方式**：磁贴、双音量键、无障碍自动扫描、分享菜单、短信、划词、手动录入
-- **OCR**：ML Kit 中英文识别，归一化横杠变体，并按纠错表修正常见误读（如「免喜」→「兔喜」）
-- **格式覆盖**：三段式、四段式、字母前缀、字母-数字、长数字、带前缀，支持自定义正则
-- **上下文判断**：区分快递/餐饮、过滤干扰数字；券码二维码直接解码入库
-- **AI 增强**（可选）：任意 OpenAI 兼容 API，与正则并行识别后去重合并
+- **七种触发方式**：磁贴、双音量键、无障碍自动扫描、分享菜单、短信、划词、手动录入（支持填写与快捷选择常用地址）
+- **OCR**：ML Kit 中英文识别，支持阅读序重排、归一化横杠变体，并按纠错表修正常见误读（如「免喜」→「兔喜」）
+- **格式覆盖**：三段式、四段式、字母前缀、字母-数字、长数字、带前缀、运单尾号凭证，支持自定义正则
+- **上下文判断**：区分快递/餐饮、逐行局部过滤干扰数字；券码二维码由轻量纯 Java ZXing 解码（支持多码与深色反色码）
+- **AI 增强**（可选）：任意 OpenAI 兼容 API，支持整图视觉识别（不支持识图时自动回退纯文本），与正则并行识别后去重合并
+
+### 主页与交互体验
+- **默认按地址聚合**：主页默认按取件地址分组（多驿站取件一目了然），右上角一键切换按时间分组
+- **单行分段筛选栏**：类型筛选（全部 / 取餐 / 取件 / 券码）采用 Q 弹撞墙果冻滑块动效，操作更顺手
+- **极简统一界面**：全站统一大圆角分组卡片与语义主题色，设置页置顶识别灵敏度滑块并配备弹簧动态主题选择器，支持开屏静默检测 GitHub Releases 新版本
 
 ### 地址识别
 - **预存地址优先**：存好常去驿站的完整名称 + 关键词，命中即用你录入的名字替换 OCR 结果，支持从历史导入，本地加密保存
@@ -58,7 +62,7 @@
 </div>
 
 ### 身份码
-- 淘宝身份码 / 菜鸟出库码 / 拼多多身份码三个入口，主页顶栏与详情页各一处，直达失败逐级降级到 App 首页
+- 淘宝身份码 / 菜鸟出库码 / 拼多多身份码三家线性直达入口常驻主页与详情页顶栏，主页 ↔ 详情页切换时带共享元素平滑位移动效，直达失败逐级降级到 App 首页
 
 ### 来源识别
 - 运单号前缀（JT 极兔、SF 顺丰等）优先于 OCR 文本，配合品牌词与邻近行定位；24 个品牌图标跟随主题色
@@ -109,8 +113,9 @@
 
 | 模块 | 技术 |
 |------|------|
-| UI | Jetpack Compose + Material3 |
+| UI | Jetpack Compose + Material3 + SharedTransitionLayout 共享元素转场 |
 | OCR | ML Kit Text Recognition (Chinese) |
+| 二维码 | ZXing Core（纯 Java，支持多码与深色反色解码） |
 | 截屏 | 无障碍服务 takeScreenshot |
 | 外部接收 | Intent Filter (SEND / PROCESS_TEXT) |
 | 触发 | Quick Settings Tile + 无障碍自动扫描 + 系统无障碍快捷方式（双音量键） |
@@ -122,7 +127,8 @@
 | 身份码跳转 | Intent 深链 + Android 11 包可见性声明 (queries) |
 | 地图 | Android Geocoder + 高德 API（可选） |
 | 快递验证 | 快递100 API（可选） |
-| AI | 可选接入任意 OpenAI 兼容 API（默认 GPT-4o-mini，支持修改 API 地址与密钥） |
+| AI | 可选接入任意 OpenAI 兼容 API（支持整图视觉识别与纯文本回退） |
+| 更新检测 | GitHub Releases 异步检测 + 弹窗提示 |
 | 自学习 | 本地聚类分析 + 自动正则生成 + 用户确认即成规 |
 | 规则管理 | 内置正则表（稳定 id）+ 用户覆盖（停用/改写/一键还原） |
 
@@ -152,7 +158,7 @@ app/src/main/java/com/pickupcode/app/
 │   ├── DailyStats.kt           # 每日识别统计
 │   ├── CommonStationStore.kt   # 自动学习的常用站点（仅作"从历史导入"候选）
 │   └── SavedAddressStore.kt    # 用户预存地址（加密存储）
-├── util/                  # IdentityCodeLauncher(身份码跳转)、ScreenshotStore(截图治理)、SensitivePageGuard(身份码页面拒采)
+├── util/                  # IdentityCodeLauncher(身份码跳转)、ScreenshotStore(截图治理)、SensitivePageGuard(身份码页面拒采)、UpdateChecker(版本更新检测)
 ├── geocoder/GeocoderVerifier.kt   # 地址地理编码验证
 ├── kuaidi100/Kuaidi100Verifier.kt # 快递100 运单反查
 ├── notification/          # 取餐/取件/券码通知 + 已取/忽略广播 + 到期提醒(RemindReceiver)
