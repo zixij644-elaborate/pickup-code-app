@@ -38,10 +38,12 @@ android {
         //                  弹簧动态主题选择器、滚动性能优化、规则/地址页系统返回修复
         //   30 / 1.1.4  —— 体验与界面统一：全站卡片/顶栏对齐、主页默认按地址分组与果冻筛选滑块、
         //                  顶栏身份码直达入口、手动录入地址支持、冷启动与详情页零错位转场动效
+        //   31 / 1.1.5  —— 极致瘦身与全量稳定性加固：ZXing 替换条码引擎 + jniLibs 压缩（20.5MB→8.5MB）、
+        //                  修复无障碍硬件位图/检查更新/磁贴闪退及 AI 短取餐码与多项管线/UI 缺陷
         // ⚠️ 打 tag 时必须让 tag 落在版本号 bump 的提交（或其之后）上 —— v1.0.9 出现过 tag 与产物错位；
         //    release.yml 现已加"APK versionName == tag"校验来拦截这类失误。
-        versionCode = 30
-        versionName = "1.1.4"
+        versionCode = 31
+        versionName = "1.1.5"
         manifestPlaceholders["appName"] = "码上闪记"
     }
 
