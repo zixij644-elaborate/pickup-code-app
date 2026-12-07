@@ -40,10 +40,12 @@ android {
         //                  顶栏身份码直达入口、手动录入地址支持、冷启动与详情页零错位转场动效
         //   31 / 1.1.5  —— 极致瘦身与全量稳定性加固：ZXing 替换条码引擎 + jniLibs 压缩（20.5MB→8.5MB）、
         //                  修复无障碍硬件位图/检查更新/磁贴闪退及 AI 短取餐码与多项管线/UI 缺陷
+        //   32 / 1.1.6  —— 识别误拦修复与分享反馈升级：身份码页拦截放行「查看身份码」等入口按钮并收窄至
+        //                  后台自动扫描、分享路径新增主页实时进度/结果/失败原因状态卡片（消除静默失败）
         // ⚠️ 打 tag 时必须让 tag 落在版本号 bump 的提交（或其之后）上 —— v1.0.9 出现过 tag 与产物错位；
         //    release.yml 现已加"APK versionName == tag"校验来拦截这类失误。
-        versionCode = 31
-        versionName = "1.1.5"
+        versionCode = 32
+        versionName = "1.1.6"
         manifestPlaceholders["appName"] = "码上闪记"
     }
 
