@@ -164,6 +164,9 @@ class PickupCodeAccessibilityService : AccessibilityService() {
         fun isSensitivePackage(pkg: String): Boolean =
             SENSITIVE_PACKAGE_PREFIXES.any { pkg == it || pkg.startsWith("$it.") }
 
+        /** 是否需要启用身份码页文字拦截：仅后台自动扫描启用，手动触发（磁贴/音量键）不拦截。 */
+        fun shouldGuardIdentityPage(source: String): Boolean = source.startsWith("自动")
+
         /**
          * 进程级常驻截图回调执行器（代码检查 P0-5）。
          *
@@ -510,13 +513,14 @@ class PickupCodeAccessibilityService : AccessibilityService() {
     private suspend fun tryExtract(allText: String, ocrLines: List<OCREngine.TextLine>, bmp: Bitmap?, settings: AppPreferences.Settings, source: String, coupons: List<CouponDetector.CouponResult> = emptyList()) {
         val allResults = mutableListOf<Pair<String, CodeExtractor.CodeType>>()
         val codeSources = mutableMapOf<String, String>()
+        val isAutoScan = shouldGuardIdentityPage(source)
         // Medium-2: 自动扫描（自动检测）静默，不弹"未识别"类提示，避免骚扰
-        val silent = source.startsWith("自动")
+        val silent = isAutoScan
 
-        // 🔒 身份码 / 出库码页面：不识别、**不落盘截图**、不入库（身份码 = 取件凭证，见 SensitivePageGuard）
-        // 自动扫描白名单含淘宝/菜鸟/拼多多，用户在这三个 App 里打开身份码页就会走到这里。
-        if (com.pickupcode.app.util.SensitivePageGuard.isIdentityCodePage(allText)) {
-            Log.w(TAG, "身份码/出库码页面，拒绝识别与截图")
+        // 🔒 身份码 / 出库码页面（仅后台自动扫描拦截；手动触发由用户主动发起，不做文字拦截）：
+        // 自动扫描白名单含淘宝/菜鸟/拼多多，用户在这三个 App 里打开身份码页时避免在不知情下截屏入库。
+        if (isAutoScan && com.pickupcode.app.util.SensitivePageGuard.isIdentityCodePage(allText)) {
+            Log.w(TAG, "后台自动扫描命中身份码/出库码页面，拒绝识别与截图")
             bmp?.recycle()
             showResult("已跳过：身份码页面不读取、不截图")
             return
@@ -576,6 +580,7 @@ class PickupCodeAccessibilityService : AccessibilityService() {
             aiAddressHints = aiAddressHints,
             aiCabinetHints = aiCabinetHints,
             aiUsedImage = aiUsedImage,
+            guardIdentityPage = isAutoScan,
             repo = AppDatabase.getInstance(this@PickupCodeAccessibilityService).repository
         )
         // 通知：同码已存在(existed) → 重复提示；否则正常通知。与短信路径统一，避免重复截图时同码常驻通知堆叠。

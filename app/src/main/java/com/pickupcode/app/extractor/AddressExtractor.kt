@@ -98,7 +98,7 @@ object AddressExtractor {
     private val EXPLICIT_LABELS = listOf("取件点位置", "取件地址", "收货地址", "代收点地址", "取件点")
 
     /** 续行阻断词（S2/S8/S10 共用：出现即停止向下拼接，防 UI 按钮文案混入地址）。 */
-    private val CONTINUE_BLOCK_WORDS = listOf("展开", "收起", "复制", "拨打", "导航", "昨天", "今天", "消息", "通知")
+    private val CONTINUE_BLOCK_WORDS = listOf("展开", "收起", "复制", "拨打", "电话", "导航", "昨天", "今天", "消息", "通知")
 
     /** extractLocation 各步骤间共享的可变状态（拆分后替代原 4 个并列局部变量）。 */
     private class LocationState {

@@ -61,11 +61,13 @@ object RecognitionPipeline {
         aiAddressHints: Map<String, String> = emptyMap(),
         aiCabinetHints: Map<String, String> = emptyMap(),
         aiUsedImage: Boolean = false,
+        guardIdentityPage: Boolean = false,
         repo: CodeRepository
     ): List<SavedCode> {
-        // 🔒 兜底：身份码/出库码页面一律不入库（截图拒采在无障碍路径已做，这里防其它入口漏网）
-        if (com.pickupcode.app.util.SensitivePageGuard.isIdentityCodePage(allText)) {
-            android.util.Log.w("RecognitionPipeline", "身份码/出库码页面，拒绝入库")
+        // 🔒 兜底：仅在后台自动扫描（guardIdentityPage=true）时拦截身份码/出库码页面；
+        // 手动触发与主动分享由用户显式发起，不做文字拦截。
+        if (guardIdentityPage && com.pickupcode.app.util.SensitivePageGuard.isIdentityCodePage(allText)) {
+            android.util.Log.w("RecognitionPipeline", "后台自动扫描命中身份码/出库码页面，拒绝入库")
             return emptyList()
         }
         val orderedLines = OCREngine.sortReadingOrder(lines)

@@ -61,4 +61,12 @@ class AccessibilityPackageGuardTest {
         assertFalse(PickupCodeAccessibilityService.isSensitivePackage("com.xunmeng.pinduoduo"))
         assertFalse(PickupCodeAccessibilityService.isSensitivePackage("com.cainiao.wireless"))
     }
+
+    @Test
+    @DisplayName("身份码文字拦截仅作用于后台自动扫描，手动触发（磁贴/音量键）不拦截")
+    fun identityPageGuardAppliesOnlyToAutoScan() {
+        assertTrue(PickupCodeAccessibilityService.shouldGuardIdentityPage("自动检测: com.xunmeng.pinduoduo"))
+        assertTrue(PickupCodeAccessibilityService.shouldGuardIdentityPage("自动检测: com.taobao.taobao"))
+        assertFalse(PickupCodeAccessibilityService.shouldGuardIdentityPage("手动触发"))
+    }
 }

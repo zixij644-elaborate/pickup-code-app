@@ -2,6 +2,7 @@ package com.pickupcode.app.corpus
 
 import com.pickupcode.app.extractor.AddressExtractor
 import com.pickupcode.app.extractor.CodeExtractor
+import com.pickupcode.app.util.SensitivePageGuard
 
 /** 单条语料的执行结果与差异说明。 */
 data class CorpusResult(
@@ -29,7 +30,8 @@ object CorpusRunner {
     fun run(f: CorpusFixture): CorpusResult {
         val failures = mutableListOf<String>()
         val gated = false
-        val results = CodeExtractor.extract(f.lines, f.screenHeight, context = null, source = f.source)
+        val sensitiveBlocked = f.source == "screen" && SensitivePageGuard.isIdentityCodePage(f.allText)
+        val results = if (sensitiveBlocked) emptyList() else CodeExtractor.extract(f.lines, f.screenHeight, context = null, source = f.source)
         val actual = results.map { ExpectedCode(it.code, it.type) }
         val loc = AddressExtractor.extractLocation(f.lines, f.allText)
 
@@ -37,7 +39,11 @@ object CorpusRunner {
         for (exp in f.expectedCodes) {
             if (actual.none { it.code == exp.code && it.type == exp.type }) {
                 failures += "漏识别 ${exp.code}(${exp.type})；实际=${fmt(actual)}" +
-                    if (gated) "（被金融闸门拦截）" else ""
+                    when {
+                        sensitiveBlocked -> "（被身份码隐私守卫 SensitivePageGuard 拦截）"
+                        gated -> "（被金融闸门拦截）"
+                        else -> ""
+                    }
             }
         }
         // 精确：不应有多余码（除非 allow-extra）
