@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -65,10 +66,12 @@ import com.pickupcode.app.ui.components.IconText
 import com.pickupcode.app.ui.components.IdentityCodeTopBarActions
 import com.pickupcode.app.data.AppDatabase
 import com.pickupcode.app.data.CodeHistory
+import com.pickupcode.app.share.ShareReceiver
 import com.pickupcode.app.ui.theme.TypeCoupon
 import com.pickupcode.app.ui.theme.TypeFood
 import com.pickupcode.app.ui.theme.TypeParcel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -99,6 +102,7 @@ fun HomeScreen(
     val vm: HomeViewModel = viewModel(factory = HomeViewModel.Factory(db.repository, context))
     val activeHistory by vm.activeHistory.collectAsState()
     val trashHistory by vm.trashHistory.collectAsState()
+    val shareStatus by ShareReceiver.status.collectAsState()
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val dedupCount by vm::dedupCount
@@ -171,6 +175,15 @@ fun HomeScreen(
 
     LaunchedEffect(activeHistory) { vm.refreshDedupCount() }
 
+    // 分享识别成功提示 6 秒后自动收起；失败状态保留至用户手动关闭或发起新分享，确保不漏看原因
+    LaunchedEffect(shareStatus) {
+        if (shareStatus is ShareReceiver.ShareStatus.Success) {
+            val id = (shareStatus as ShareReceiver.ShareStatus.Success).id
+            delay(6000)
+            ShareReceiver.dismissStatus(id)
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -226,6 +239,24 @@ fun HomeScreen(
                     groupMode = groupMode,
                     onGroupModeChange = { groupMode = it }
                 )
+            }
+
+            // 分享/划词识别实时状态条（处理中进度 / 成功摘要 / 失败原因，不再静默）
+            if (shareStatus !is ShareReceiver.ShareStatus.Idle) {
+                item(key = "share_status_banner") {
+                    ShareStatusCard(
+                        status = shareStatus,
+                        onDismiss = {
+                            val id = when (val s = shareStatus) {
+                                is ShareReceiver.ShareStatus.Running -> s.id
+                                is ShareReceiver.ShareStatus.Success -> s.id
+                                is ShareReceiver.ShareStatus.Failed -> s.id
+                                ShareReceiver.ShareStatus.Idle -> null
+                            }
+                            ShareReceiver.dismissStatus(id)
+                        }
+                    )
+                }
             }
 
             // 通知权限
@@ -470,5 +501,99 @@ fun HomeScreen(
                     .padding(horizontal = 12.dp, vertical = 4.dp)
             )
         }  // Box 结束
+    }
+}
+
+/** 分享/划词识别实时状态卡片：展示当前阶段进度、识别成功摘要或明确失败原因。 */
+@Composable
+private fun ShareStatusCard(
+    status: ShareReceiver.ShareStatus,
+    onDismiss: () -> Unit
+) {
+    val containerColor = when (status) {
+        is ShareReceiver.ShareStatus.Running -> MaterialTheme.colorScheme.secondaryContainer
+        is ShareReceiver.ShareStatus.Success -> MaterialTheme.colorScheme.primaryContainer
+        is ShareReceiver.ShareStatus.Failed -> MaterialTheme.colorScheme.errorContainer
+        ShareReceiver.ShareStatus.Idle -> return
+    }
+    val title = when (status) {
+        is ShareReceiver.ShareStatus.Running -> status.stage
+        is ShareReceiver.ShareStatus.Success -> status.summary
+        is ShareReceiver.ShareStatus.Failed -> status.reason
+        ShareReceiver.ShareStatus.Idle -> ""
+    }
+    val detail = when (status) {
+        is ShareReceiver.ShareStatus.Running -> status.detail
+        is ShareReceiver.ShareStatus.Success -> status.detail
+        is ShareReceiver.ShareStatus.Failed -> status.detail
+        ShareReceiver.ShareStatus.Idle -> ""
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            when (status) {
+                is ShareReceiver.ShareStatus.Running -> {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(Modifier.width(10.dp))
+                }
+                is ShareReceiver.ShareStatus.Success -> {
+                    Image(
+                        painter = painterResource(R.drawable.ic_circle_check),
+                        contentDescription = null,
+                        colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                }
+                is ShareReceiver.ShareStatus.Failed -> {
+                    Image(
+                        painter = painterResource(R.drawable.ic_triangle_alert),
+                        contentDescription = null,
+                        colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.error),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                }
+                ShareReceiver.ShareStatus.Idle -> {}
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (detail.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            if (status !is ShareReceiver.ShareStatus.Running) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "关闭提示",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
     }
 }

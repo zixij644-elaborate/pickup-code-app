@@ -25,13 +25,113 @@ import com.pickupcode.app.service.RecognitionPipeline
 import com.pickupcode.app.util.ImageUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 object ShareReceiver {
 
     private const val TAG = "ShareReceiver"
+
+    /**
+     * 分享/划词识别的实时状态（供主页顶部状态条订阅，彻底消除「分享后不知道在干什么 / 静默失败」）。
+     * 每次新分享递增 [id]，UI 自动收起时携带 [id] 避免误关新一轮状态。
+     */
+    sealed class ShareStatus {
+        data object Idle : ShareStatus()
+        data class Running(val id: Long, val stage: String, val detail: String = "") : ShareStatus()
+        data class Success(val id: Long, val summary: String, val detail: String = "") : ShareStatus()
+        data class Failed(val id: Long, val reason: String, val detail: String = "") : ShareStatus()
+    }
+
+    private val runSeq = AtomicLong(0L)
+    private val _status = MutableStateFlow<ShareStatus>(ShareStatus.Idle)
+    val status: StateFlow<ShareStatus> = _status.asStateFlow()
+
+    /** 手动关闭或定时收起状态条（仅当仍为同一轮 [id] 时生效，防止误关新分享）。 */
+    fun dismissStatus(id: Long? = null) {
+        val cur = _status.value
+        val curId = when (cur) {
+            is ShareStatus.Running -> cur.id
+            is ShareStatus.Success -> cur.id
+            is ShareStatus.Failed -> cur.id
+            ShareStatus.Idle -> return
+        }
+        if (id == null || curId == id) {
+            _status.value = ShareStatus.Idle
+        }
+    }
+
+    /** 构造「无最终结果」的可读原因与排查说明（纯函数，便于单测）。 */
+    internal fun buildNoResultFeedback(
+        ocrLineCount: Int,
+        filteredByTypeCount: Int,
+        filteredByConfCount: Int,
+        aiEnabled: Boolean,
+        aiNote: String
+    ): Pair<String, String> {
+        if (filteredByTypeCount > 0) {
+            return "识别到码值，但对应类型开关已关闭" to "请在设置中开启取件码/取餐码/券码识别"
+        }
+        if (filteredByConfCount > 0) {
+            val suffix = if (aiNote.isNotBlank()) " · $aiNote" else ""
+            return "候选码置信度低于阈值" to "可在设置中调低识别置信度阈值$suffix"
+        }
+        val parts = mutableListOf<String>()
+        if (ocrLineCount > 0) parts += "已读出 $ocrLineCount 行文字"
+        parts += "正则未命中"
+        when {
+            aiNote.isNotBlank() -> parts += aiNote
+            !aiEnabled -> parts += "AI 未开启"
+        }
+        return "未识别到取件码/取餐码" to parts.joinToString(" · ")
+    }
+
+    /** 构造「识别成功」的标题与副标题（纯函数，便于单测）。 */
+    internal fun buildSuccessFeedback(
+        saved: List<RecognitionPipeline.SavedCode>,
+        aiWarning: String = ""
+    ): Pair<String, String> {
+        val summary = if (saved.size == 1) {
+            val s = saved.first()
+            if (s.existed) "已存在相同记录：${s.code}" else "已识别：${s.code}"
+        } else {
+            "已识别 ${saved.size} 个码：${saved.joinToString("、") { it.code }}"
+        }
+        val parts = mutableListOf<String>()
+        if (saved.size == 1) {
+            val s = saved.first()
+            if (s.source.isNotBlank() && s.source != "unknown") parts += s.source
+            if (s.address.isNotBlank()) parts += s.address
+            if (s.existed) parts += "已更新原记录"
+        }
+        if (aiWarning.isNotBlank()) parts += aiWarning
+        return summary to parts.joinToString(" · ")
+    }
+
+    private fun postToast(context: Context, message: String, longDuration: Boolean = false) {
+        try {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(
+                    context,
+                    message,
+                    if (longDuration) android.widget.Toast.LENGTH_LONG else android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Toast 显示失败: ${e.message}")
+        }
+    }
+
+    private fun failShare(context: Context, runId: Long, reason: String, detail: String = "") {
+        _status.value = ShareStatus.Failed(runId, reason, detail)
+        val toastText = if (detail.isNotBlank()) "$reason：$detail" else reason
+        postToast(context, toastText, longDuration = true)
+    }
 
     // 常见分享来源 app 包名 → 可读名（无包名的兜底映射）
     private val KNOWN_SOURCE_PACKAGES = mapOf(
@@ -214,13 +314,18 @@ object ShareReceiver {
         val action = intent.action
         if (action != Intent.ACTION_SEND && action != Intent.ACTION_PROCESS_TEXT && action != Intent.ACTION_SEND_MULTIPLE) return
 
-        // 多图分享暂不支持：明确提示一条通知，不再静默丢弃无感知
+        val runId = runSeq.incrementAndGet()
+        val appCtx = context.applicationContext
+
+        // 多图分享暂不支持：明确提示一条通知 + 主页状态条，不再静默丢弃无感知
         if (action == Intent.ACTION_SEND_MULTIPLE) {
-            showMultiShareHint(context)
+            failShare(appCtx, runId, "暂不支持多图分享", "请一次分享一张图片")
+            showMultiShareHint(appCtx)
             return
         }
 
-        val appCtx = context.applicationContext
+        _status.value = ShareStatus.Running(runId, "已收到分享内容，正在准备识别…")
+
         scope.launch {
             try {
                 val settings = withContext(Dispatchers.IO) {
@@ -230,58 +335,81 @@ object ShareReceiver {
                 val isProcessText = action == Intent.ACTION_PROCESS_TEXT
                 if (isShare && !settings.enableIntentReceive) {
                     Log.d(TAG, "Intent receive disabled, skip")
+                    failShare(appCtx, runId, "分享接收已关闭", "请在设置中开启「接收外部分享」")
                     return@launch
                 }
                 if (isProcessText && !settings.enableShareDetection) {
                     Log.d(TAG, "Share detection disabled, skip")
+                    failShare(appCtx, runId, "划词识别已关闭", "请在设置中开启「划词/文字选择识别」")
                     return@launch
                 }
                 Log.d(TAG, "Received: action=$action, type=${intent.type}")
-                dispatch(appCtx, intent, isProcessText, scope)
+                dispatch(appCtx, intent, isProcessText, scope, runId)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "分享处理异常", e)
+                failShare(appCtx, runId, "分享处理出错", e.message?.take(80) ?: e.javaClass.simpleName)
             }
         }
     }
 
-    private suspend fun dispatch(context: Context, intent: Intent, isProcessText: Boolean, scope: CoroutineScope) {
+    private suspend fun dispatch(context: Context, intent: Intent, isProcessText: Boolean, scope: CoroutineScope, runId: Long) {
         val src = resolveShareSource(context, intent)
         if (isProcessText) {
             val text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
-            if (!text.isNullOrBlank()) processText(context, text, "TextSelection", scope, src)
+            if (!text.isNullOrBlank()) {
+                processText(context, text, "TextSelection", scope, src, runId)
+            } else {
+                failShare(context, runId, "未获取到选中文字", "请重新选中包含取件码的文本")
+            }
         } else when {
             intent.type?.startsWith("text/") == true -> {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)
-                if (!text.isNullOrBlank()) processText(context, text, "SharedText", scope, src)
+                if (!text.isNullOrBlank()) {
+                    processText(context, text, "SharedText", scope, src, runId)
+                } else {
+                    failShare(context, runId, "分享的文本为空", "未读取到可识别的文字内容")
+                }
             }
             intent.type?.startsWith("image/") == true -> {
                 val uri: Uri? = getStreamUri(intent)
-                if (uri != null) processImage(context, uri, "SharedImage", scope, src)
+                if (uri != null) {
+                    processImage(context, uri, "SharedImage", scope, src, runId)
+                } else {
+                    failShare(context, runId, "无法读取分享图片", "系统未提供有效的图片地址")
+                }
+            }
+            else -> {
+                failShare(context, runId, "不支持的分享类型", intent.type ?: "未知类型")
             }
         }
     }
 
     private suspend fun processText(
         context: Context, text: String, sourceLabel: String, scope: CoroutineScope,
-        shareSource: ShareSource?
+        shareSource: ShareSource?, runId: Long
     ) {
+        _status.value = ShareStatus.Running(runId, "正在分析分享文本…")
         // Low-4: 分享文本可能极长（整页复制/长文），截断到 20000 字符再处理，避免 OCR/正则/存储无界增长
         val clipped = text.take(20000)
         val lines = clipped.lines().map { line ->
             OCREngine.TextLine(text = line.trim(), boundingBox = null, confidence = 1.0f)
         }.filter { it.text.isNotBlank() }
-        if (lines.isEmpty()) return
+        if (lines.isEmpty()) {
+            failShare(context, runId, "分享文本无有效内容", "")
+            return
+        }
         val allText = lines.joinToString(" ") { it.text }
         val address = AddressExtractor.extractAddressFromStores(context, lines, allText)
-        extractAndNotify(context, lines, "$sourceLabel | ${lines.joinToString(" ") { it.text }}", "", address, scope, shareSource = shareSource)
+        extractAndNotify(context, lines, "$sourceLabel | ${lines.joinToString(" ") { it.text }}", "", address, scope, shareSource = shareSource, runId = runId)
     }
 
     private suspend fun processImage(
         context: Context, uri: Uri, sourceLabel: String, scope: CoroutineScope,
-        shareSource: ShareSource?
+        shareSource: ShareSource?, runId: Long
     ) {
+        _status.value = ShareStatus.Running(runId, "正在读取分享图片…")
         val bitmap = withContext(Dispatchers.IO) {
             try {
                 ImageUtils.decodeSampledBitmap(context, uri)
@@ -289,7 +417,11 @@ object ShareReceiver {
                 Log.e(TAG, "Read image failed: ${e.message}")
                 null
             }
-        } ?: return
+        }
+        if (bitmap == null) {
+            failShare(context, runId, "无法读取图片", "图片可能已损坏或无访问权限")
+            return
+        }
 
         // OCR + 券码检测（都在 recycle 前用同一张 bitmap）
         var lines: List<OCREngine.TextLine> = emptyList()
@@ -297,6 +429,7 @@ object ShareReceiver {
         var ocrError = false
         try {
             val settings = withContext(Dispatchers.IO) { AppPreferences.observe(context).first() }
+            _status.value = ShareStatus.Running(runId, "正在 OCR 识别图片文字与二维码…")
             withContext(Dispatchers.Default) {
                 try {
                     lines = OCREngine.recognize(bitmap)
@@ -310,23 +443,23 @@ object ShareReceiver {
                     ocrError = true
                 }
             }
-            if ((lines.isEmpty() && coupons.isEmpty()) || ocrError) {
-                if (lines.isEmpty() && coupons.isEmpty()) {
-                    Log.w(TAG, "分享图片识别无结果——OCR和条码检测均未返回内容")
-                }
+            if (ocrError) {
+                failShare(context, runId, "图片文字识别出错", "请重试，或换一张更清晰的截图")
+                return
+            }
+            if (lines.isEmpty() && coupons.isEmpty()) {
+                Log.w(TAG, "分享图片识别无结果——OCR和条码检测均未返回内容")
+                failShare(context, runId, "图片中未识别到文字或二维码", "请确认截图清晰且包含取件码/取餐码")
                 return
             }
 
             val allText = lines.joinToString(" ") { it.text }
-            // 🔒 身份码/出库码页面：在发给 AI 和落盘截图之前就拦截，绝不外发也不落盘
-            if (com.pickupcode.app.util.SensitivePageGuard.isIdentityCodePage(allText)) {
-                Log.w(TAG, "身份码/出库码页面，拒绝识别与存图")
-                return
-            }
+            // 主动分享由用户显式发起，不做身份码文字拦截（身份码防护仅作用于无障碍后台自动扫描）。
 
             // AI 图片通道：必须在 recycle 之前把图压成 base64（用户要求「发给 AI 的是照片」）。
             // 只有 AI 已启用、配置了 API Key、开启「AI 读取图片」且无券码时才压，避免白耗 CPU。
             val aiImage: String? = if (coupons.isEmpty() && settings.enableAI && settings.enableAiImage && settings.apiKey.isNotBlank()) {
+                _status.value = ShareStatus.Running(runId, "正在准备图片发给 AI 识别…", "OCR 已读出 ${lines.size} 行文字")
                 withContext(Dispatchers.IO) { ImageUtils.toBase64JpegForAi(bitmap) }
             } else {
                 null
@@ -339,7 +472,7 @@ object ShareReceiver {
 
             val address = AddressExtractor.extractAddressFromStores(context, lines, allText)
             val snippet = "$sourceLabel | ${lines.joinToString(" ") { it.text }}"
-            extractAndNotify(context, lines, snippet, screenshotPath, address, scope, coupons, shareSource, aiImage)
+            extractAndNotify(context, lines, snippet, screenshotPath, address, scope, coupons, shareSource, aiImage, runId)
         } finally {
             if (!bitmap.isRecycled) bitmap.recycle()
         }
@@ -354,20 +487,17 @@ object ShareReceiver {
         scope: CoroutineScope,
         coupons: List<CouponDetector.CouponResult> = emptyList(),
         shareSource: ShareSource? = null,
-        aiImageBase64: String? = null
+        aiImageBase64: String? = null,
+        runId: Long = runSeq.incrementAndGet()
     ) {
         val shareSourcePkg = shareSource?.pkg ?: ""
         val shareSourceName = shareSource?.name ?: ""
         val allText = lines.joinToString(" ") { it.text }
-        if (com.pickupcode.app.util.SensitivePageGuard.isIdentityCodePage(allText)) {
-            Log.w(TAG, "身份码/出库码页面，拒绝识别")
-            return
-        }
 
         val db = AppDatabase.getInstance(context)
         val settings = withContext(Dispatchers.IO) { AppPreferences.observe(context).first() }
         val allResults = mutableListOf<CodeExtractor.ExtractedCode>()
-        // AI（视觉通道）读到的地址/柜号：code → 值，稍后交给管線在本地取不到时填空
+        // AI（视觉通道）读到的地址/柜号：code → 值，稍后交给管线在本地取不到时填空
         val aiAddressHints = mutableMapOf<String, String>()
         val aiCabinetHints = mutableMapOf<String, String>()
 
@@ -388,8 +518,13 @@ object ShareReceiver {
         }
 
         var aiUsedImage = false
+        var filteredByConfCount = 0
+        var filteredByTypeCount = 0
+        var aiNote = ""
+        var aiWarning = ""
         // 识别到券码后互斥：不再做取餐码/取件码的识别与标注（避免券码+OCR码重复/误标）
         if (!hasCoupon) {
+            _status.value = ShareStatus.Running(runId, "正在本地正则匹配…", "已读出 ${lines.size} 行文字")
             // 正则主路径先行（问题3：分享路径接入 AI，但不阻塞）
             val regexResults = withContext(Dispatchers.Default) { CodeExtractor.extract(lines, context = context, source = "share") }
             // 诊断日志（候选码值/来源/阈值属 PII，仅 DEBUG 输出；release 不落）
@@ -410,6 +545,9 @@ object ShareReceiver {
                 }
                 if (confOk && typeOk) {
                     allResults.add(re)
+                } else {
+                    if (!typeOk) filteredByTypeCount++
+                    else if (!confOk) filteredByConfCount++
                 }
             }
 
@@ -419,6 +557,14 @@ object ShareReceiver {
             if (settings.enableAI && settings.apiKey.isNotBlank()) {
                 val imageMode = !aiImageBase64.isNullOrBlank()
                 val budget = if (imageMode) 25_000L else 8_000L
+                val aiStage = if (imageMode) "正在调用 AI 读图识别…" else "正在调用 AI 文本识别…"
+                val aiDetail = if (allResults.isNotEmpty()) {
+                    "本地正则已命中 ${allResults.size} 个码，等待 AI 补全地址与漏码"
+                } else {
+                    "本地正则暂未命中，等待 AI 识别（最多 ${budget / 1000} 秒）"
+                }
+                _status.value = ShareStatus.Running(runId, aiStage, aiDetail)
+
                 val aiText = AddressExtractor.formatTextForAi(lines).ifBlank { allText }
                 val aiRes = kotlinx.coroutines.withTimeoutOrNull(budget) {
                     if (imageMode) {
@@ -436,15 +582,11 @@ object ShareReceiver {
                 if (aiRes != null) {
                     if (aiRes.error != null) {
                         Log.w(TAG, "AI 识别失败: ${aiRes.error}")
-                        // 诊断（2026-09-16）：分享是用户主动操作，失败必须让用户看见，
-                        // 否则"配了 Key 却没作用"完全无从判断。原始细节仍只写日志。
-                        android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            android.widget.Toast.makeText(
-                                context,
-                                "AI 未参与识别：${AIExtractor.categorizeError(aiRes.error)}",
-                                android.widget.Toast.LENGTH_LONG
-                            ).show()
-                        }
+                        val errCat = AIExtractor.categorizeError(aiRes.error)
+                        aiNote = "AI 未参与：$errCat"
+                        aiWarning = aiNote
+                    } else if (aiRes.results.isEmpty()) {
+                        aiNote = "AI 已返回（未发现有效码）"
                     }
                     aiUsedImage = aiRes.usedImage
                     Log.i(TAG, "AI 返回 ${aiRes.results.size} 条（图片通道=${aiRes.usedImage}）" +
@@ -461,16 +603,15 @@ object ShareReceiver {
                     }
                 } else {
                     Log.w(TAG, "AI 超时未返回（预算 ${budget}ms，图片通道=$imageMode），仅用正则结果")
-                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        android.widget.Toast.makeText(
-                            context,
-                            "AI 未参与识别：AI服务超时（${budget / 1000} 秒）",
-                            android.widget.Toast.LENGTH_LONG
-                        ).show()
-                    }
+                    aiNote = "AI 服务超时（${budget / 1000} 秒）"
+                    aiWarning = "AI 未参与：$aiNote"
                 }
             } else {
                 // 诊断：把"为什么没跑"写到 Info 级（不含 PII）
+                if (settings.enableAI && settings.apiKey.isBlank()) {
+                    aiNote = "AI 已开启但读不到 API Key（请在设置中重新填写）"
+                    aiWarning = aiNote
+                }
                 Log.i(TAG, "AI 识别未运行：enableAI=${settings.enableAI}, " +
                     if (settings.apiKey.isBlank()) "读不到 API Key（可能是 AndroidKeyStore 密钥丢失，需重新录入）" else "apiKey 已配置")
             }
@@ -481,9 +622,18 @@ object ShareReceiver {
             if (screenshotPath.isNotBlank()) {
                 withContext(Dispatchers.IO) { runCatching { java.io.File(screenshotPath).delete() } }
             }
+            val (reason, detail) = buildNoResultFeedback(
+                ocrLineCount = lines.size,
+                filteredByTypeCount = filteredByTypeCount,
+                filteredByConfCount = filteredByConfCount,
+                aiEnabled = settings.enableAI,
+                aiNote = aiNote
+            )
+            failShare(context, runId, reason, detail)
             return
         }
 
+        _status.value = ShareStatus.Running(runId, "正在保存识别结果…", "共识别 ${allResults.size} 个码")
         // 逐码落库 + 站点学习（三路径共用管线）
         val saved = RecognitionPipeline.finalize(
             context = context,
@@ -501,6 +651,15 @@ object ShareReceiver {
             aiUsedImage = aiUsedImage,
             repo = db.repository
         )
+        if (saved.isEmpty()) {
+            failShare(context, runId, "识别结果未入库", "可能被过滤规则跳过")
+            return
+        }
+        val (summary, detail) = buildSuccessFeedback(saved, aiWarning)
+        _status.value = ShareStatus.Success(runId, summary, detail)
+        if (aiWarning.isNotBlank()) {
+            postToast(context, aiWarning, longDuration = true)
+        }
         // 通知（同码同 type 已存在 → 重复提示；否则正常通知）
         for (s in saved) {
             RecognitionPipeline.notifySaved(context, { db.repository.countDuplicateGroups() },

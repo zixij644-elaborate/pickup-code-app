@@ -68,6 +68,8 @@ class MainActivity : ComponentActivity() {
     // Medium-1: currentScreen/selectedCodeId/showManualDialog 已移至 setContent 内用 rememberSaveable 管理（旋转不丢状态）
     // B3: showDuplicate 通知点击后待处理的去重入口跳转（onCreate/onNewIntent 置位，组合期消费）
     private var pendingDedup by mutableStateOf(false)
+    // 收到新的分享/划词 Intent 时切回主页，确保用户立刻看到实时识别进度与结果状态条
+    private var pendingShareHome by mutableStateOf(false)
     // 开屏异步检测到的可用新版本（非空时弹出更新提示对话框）
     private var availableUpdate by mutableStateOf<UpdateChecker.ReleaseInfo?>(null)
 
@@ -123,6 +125,12 @@ class MainActivity : ComponentActivity() {
                 if (pendingDedup) {
                     currentScreen = Screen.Dedup.name
                     pendingDedup = false
+                }
+            }
+            LaunchedEffect(pendingShareHome) {
+                if (pendingShareHome) {
+                    currentScreen = Screen.Home.name
+                    pendingShareHome = false
                 }
             }
 
@@ -245,6 +253,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_SEND ||
+            intent.action == Intent.ACTION_PROCESS_TEXT ||
+            intent.action == Intent.ACTION_SEND_MULTIPLE
+        ) {
+            pendingShareHome = true
+        }
         // 处理外部分享/拖放 Intent（App已在运行中时）
         ShareReceiver.handle(this, intent, App.appScope)
         // B3: 消费通知导航 extra（showDuplicate 的 show_dedup）
