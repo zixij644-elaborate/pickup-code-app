@@ -1,0 +1,121 @@
+package com.pickupcode.app
+
+import android.app.Activity
+import android.net.Uri
+import android.os.Bundle
+import android.os.SystemClock.elapsedRealtimeNanos
+import android.widget.TextView
+import com.pickupcode.app.extractor.*
+import com.pickupcode.app.ocr.OCREngine
+import com.pickupcode.app.util.ImageUtils
+import kotlinx.coroutines.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+class Batch : Activity() {
+    private val job = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    override fun onDestroy() {
+        job.cancel()
+        super.onDestroy()
+    }
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        val label = TextView(this).apply { textSize = 20f; keepScreenOn = true }
+        setContentView(label)
+        job.launch {
+            val output = File(filesDir, "out")
+            output.writeText("")
+            for (id in 1..57) {
+                withContext(Dispatchers.Main) { label.text = "离线地址实验  $id / 57" }
+                val input = File(filesDir, "$id.img")
+                val row = try { evaluate(input) } catch (e: Exception) {
+                    JSONObject().put("error",e.javaClass.simpleName)
+                }
+                output.appendText(row.put("id",id).toString()+"\n")
+                input.delete()
+            }
+            File(filesDir,"done").writeText("ok")
+            withContext(Dispatchers.Main) { label.text = "实验完成" }
+        }
+    }
+    private suspend fun evaluate(file: File): JSONObject {
+        val start = elapsedRealtimeNanos()
+        val bmp = checkNotNull(ImageUtils.decodeSampledBitmap(this,Uri.fromFile(file)))
+        val t0 = elapsedRealtimeNanos()
+        val lines = OCREngine.recognize(bmp)
+        val t1 = elapsedRealtimeNanos()
+        val coupon = CouponDetector.detect(bmp).any {
+            val raw = it.rawValue?.trim()
+            !raw.isNullOrBlank() && CodeValidator.isValidCouponPayload(raw)
+        }
+        val height = bmp.height
+        bmp.recycle()
+        val low = predict(lines,coupon)
+        val baseEnd = elapsedRealtimeNanos()
+        rank(low,lines)
+        val rankEnd = elapsedRealtimeNanos()
+        val anchors = lines.filter { Regex("取件|取货|待取|代收点|凭.{1,14}到").containsMatchIn(it.text) }
+            .mapNotNull { it.boundingBox }
+        val retry = !coupon && (anchors.isNotEmpty() || low.length()>0 &&
+            (0 until low.length()).any { low.getJSONObject(it).getString("type")=="pickup_parcel" })
+        var high = low
+        var used = false
+        if (retry) {
+            val original = checkNotNull(android.graphics.BitmapFactory.decodeFile(file.path))
+            val scale = original.height.toDouble()/height
+            val padding = (original.width*0.48).toInt()
+            val top = maxOf(0, ((anchors.minOfOrNull { it.top } ?: 0)*scale).toInt()-padding)
+            val bottom = minOf(original.height, ((anchors.maxOfOrNull { it.bottom } ?: height)*scale).toInt()+padding)
+            val crop = android.graphics.Bitmap.createBitmap(original,0,top,original.width,bottom-top)
+            val hd = try { OCREngine.recognize(crop) } finally {
+                if(crop !== original) crop.recycle()
+                original.recycle()
+            }
+            val candidates = predict(hd,false)
+            rank(candidates,hd)
+            if (parcelCount(candidates)>0 && parcelCount(candidates)>=parcelCount(low)) {
+                high = candidates
+                used = true
+            }
+        }
+        val end = elapsedRealtimeNanos()
+        return JSONObject().put("ocr",(t1-t0)/1e6).put("ms",(baseEnd-start)/1e6)
+            .put("rankMs",(rankEnd-baseEnd)/1e6).put("hdMs",(end-rankEnd)/1e6)
+            .put("retry",retry).put("used",used).put("hd",high)
+            .put("lines",lines.size).put("coupon",coupon).put("pred",low)
+    }
+
+    private fun parcelCount(rows:JSONArray) = (0 until rows.length()).count {
+        rows.getJSONObject(it).getString("type")=="pickup_parcel"
+    }
+
+    private fun rank(rows:JSONArray, lines:List<OCREngine.TextLine>) {
+        val codes=(0 until rows.length()).map { rows.getJSONObject(it).getString("code") }
+        codes.forEachIndexed { i,code ->
+            val row=rows.getJSONObject(i)
+            val card=if(codes.size==1) lines else AddressExtractor.cardLinesForCode(lines,code,codes)
+            row.put("rank",AddressRanker.choose(card,code,row.getString("on")))
+        }
+    }
+
+    private fun predict(lines:List<OCREngine.TextLine>,coupon:Boolean):JSONArray {
+        val text = lines.joinToString(" ") { it.text }
+        val full = AddressExtractor.extractAddressFromStores(this,lines,text)
+        val results = if(coupon) emptyList() else CodeExtractor.extract(lines,context=this,source="share")
+            .filter { it.confidence >= 0.5f }
+        val ordered = OCREngine.sortReadingOrder(lines)
+        val codes = results.map { it.code }
+        val unique = results.distinctBy { it.code.uppercase() to it.type }
+        val multi = unique.size > 1
+        val rows = JSONArray()
+        for (r in unique) {
+            val local = AddressExtractor.extractAddressForCode(ordered,r.code,codes)
+            val on = AddressExtractor.resolveAddress(ordered,text,local,full,multi)
+            rows.put(JSONObject().put("code",r.code).put("type",r.type.name)
+                .put("confidence",r.confidence).put("window",local)
+                .put("on",on).put("off",full).put("relaxed",local.ifBlank { full }))
+        }
+        return rows
+    }
+}

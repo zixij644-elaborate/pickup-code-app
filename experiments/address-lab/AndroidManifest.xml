@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+<uses-permission android:name="android.permission.INTERNET" tools:node="remove"/>
+<application android:label="地址离线实验" android:allowBackup="false">
+<activity android:name="com.pickupcode.app.Batch" android:exported="true" android:excludeFromRecents="true" android:screenOrientation="portrait"/>
+</application></manifest>
