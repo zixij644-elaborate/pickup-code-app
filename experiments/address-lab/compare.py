@@ -39,8 +39,8 @@ def grade(p,k,arm):
  if clean(addr) in s:return '完整'
  return '站点'
 
-arms=[('pred','on'),('pred','rank'),('pred','normalized'),('pred','history'),('fused','history')]
-names=['原版','评分拼接','词级纠错及商家过滤','历史近似匹配','选择性高清融合']
+arms=[('pred','on'),('pred','rank'),('pred','normalized'),('pred','history'),('fused','history'),('repaired','repair')]
+names=['原版','评分拼接','词级纠错及商家过滤','历史近似匹配','选择性高清融合','单码续行及验证码过滤']
 def match(r,c,key,arm):
  source,field=arm
  p=next((p for p in r[source] if p['code'].upper()==c and p['type']=='pickup_parcel'),None)
@@ -52,8 +52,8 @@ def export(file,header,items):
  with open(file,'w',encoding='utf-8-sig',newline='') as f:
   w=csv.writer(f);w.writerow(header);w.writerows(items)
 export('targets.csv',['图号','目标','版式',*names],rows)
-timings=[[r['id'],int(r['retry']),int(r['used']),r['ms'],r['rankMs'],r['hdMs'],r['ms']+r['rankMs']+r['hdMs'],r['added'],r['filled']] for r in raw]
-export('timing.csv',['图号','高清触发','高清采用','原版ms','评分增量ms','高清增量ms','总计ms','新增码','补空址'],timings)
+timings=[[r['id'],int(r['retry']),int(r['used']),r['ms'],r['rankMs'],r['hdMs'],r['ms']+r['rankMs']+r['hdMs']+r['repairMs'],r['added'],r['filled'],r['repairMs']] for r in raw]
+export('timing.csv',['图号','高清触发','高清采用','原版ms','评分增量ms','高清增量ms','总计ms','新增码','补空址','续行及过滤ms'],timings)
 report=[]
 for j,(source,field) in enumerate(arms):
  col=j+3
@@ -70,6 +70,6 @@ for j,(source,field) in enumerate(arms):
  print('unpaired parcel predictions',sum(p['type']=='pickup_parcel' and (r['id'],p['code'].upper()) not in mapping for r in raw for p in r[source]))
 export('summary.csv',['策略','范围','目标数','命中','准确率%','完整','漏码','空址','非空未匹配'],report)
 print('retry/used',sum(x[1] for x in timings),sum(x[2] for x in timings))
-for j in (3,4,5,6):
+for j in (3,4,5,6,9):
  t=[x[j] for x in timings]
  print('ms',j,statistics.mean(t),statistics.median(t),sorted(t)[54])

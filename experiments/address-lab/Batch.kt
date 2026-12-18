@@ -106,9 +106,23 @@ class Batch : Activity() {
             }
         }
         stations.observeFrame(evidence)
+        val fusionEnd = elapsedRealtimeNanos()
+        val repaired = JSONArray()
+        val normalizedLines = lines.map { it.copy(text=stations.normalize(it.text)) }
+        val codes = parcelMap(fused).keys.toList()
+        for (i in 0 until fused.length()) {
+            val row = fused.getJSONObject(i)
+            val code = row.getString("code")
+            val address = row.getString("history")
+            if (row.getString("type")=="pickup_parcel" && CardRepair.isVerification(lines,code,row.optString("window"))) continue
+            val updated = if (fused.length()==1 && codes.size==1 && markers<=1)
+                CardRepair.repair(normalizedLines,address,stations.normalize(row.optString("window"))) else address
+            repaired.put(JSONObject(row.toString()).put("repair",updated))
+        }
         val end = elapsedRealtimeNanos()
         return JSONObject().put("ocr",(t1-t0)/1e6).put("ms",(baseEnd-start)/1e6)
-            .put("rankMs",(rankEnd-baseEnd)/1e6).put("hdMs",(end-rankEnd)/1e6)
+            .put("rankMs",(rankEnd-baseEnd)/1e6).put("hdMs",(fusionEnd-rankEnd)/1e6)
+            .put("repairMs",(end-fusionEnd)/1e6).put("repaired",repaired)
             .put("retry",retry).put("used",added+filled>0).put("fused",fused)
             .put("added",added).put("filled",filled)
             .put("lines",lines.size).put("coupon",coupon).put("pred",low)

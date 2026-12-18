@@ -39,4 +39,27 @@ class RankTest {
     @Test fun preserveFirstPass() = assertEquals("原地址", StationEvidence().fill("原地址","阳光路卫生所对面"))
     @Test fun fillBlank() = assertEquals("阳光路卫生所对面", StationEvidence().fill("","阳光路卫生所对面"))
     @Test fun skipComplete() = assertFalse(StationEvidence().shouldRetry(2,2,false))
+
+    @Test fun rejectOtp() = assertTrue(CardRepair.isVerification(listOf(line("验证码 123456")),"123456"))
+    @Test fun mixedMessages() = assertFalse(CardRepair.isVerification(listOf(line("验证码 222222"),line("取件码123456",80)),"123456"))
+    @Test fun preserveOtherCodes() = assertFalse(CardRepair.isVerification(listOf(line("验证码 222222"),line("123456",160)),"123456"))
+    @Test fun restorePipe() = assertEquals("快递超市|东路十字街卫生所对面",
+        CardRepair.repair(listOf(line("快递超市|东路十字"),line("街卫生所对面",28)),"街卫生所对面"))
+    @Test fun rejectDelivery() = assertEquals("东路",CardRepair.repair(
+        listOf(line("快递超市|东路"),line("收货地址西路10号柜",28)),"东路"))
+    @Test fun extractPlaced() = assertEquals("公园东路2号柜",CardRepair.repair(
+        listOf(line("取件码123456，已放至公园东路2号柜")),""))
+    @Test fun separateCards() = assertEquals("东路",CardRepair.repair(
+        listOf(line("快递超市|东路"),line("卫生所对面",260)),"东路"))
+    @Test fun preserveLocker() = assertEquals("东街1号柜",CardRepair.repair(
+        listOf(line("快递超市|东街2号柜")),"东街1号柜"))
+
+    @Test fun otpColumns() = assertTrue(CardRepair.isVerification(
+        listOf(line("验证码"),line("123456")),"123456","验证码:"))
+    @Test fun mixedColumns() = assertFalse(CardRepair.isVerification(
+        listOf(line("验证码"),line("取件码123456")),"123456","验证码:"))
+    @Test fun joinWindow() = assertEquals("快递超市|公园路与阳光街交叉口卫生所对面",
+        CardRepair.repair(emptyList(),"街交叉口卫生所对面","快递超市|公园路与阳光"))
+    @Test fun noReceiverJoin() = assertEquals("街交叉口卫生所对面",
+        CardRepair.repair(emptyList(),"街交叉口卫生所对面","收货地址|公园路与阳光"))
 }

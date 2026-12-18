@@ -10,7 +10,7 @@ git -C $Repo archive -o "$pwd/sources.zip" $rev gradle gradlew.bat gradle.proper
 if($LASTEXITCODE){throw 'git archive'}
 Expand-Archive sources.zip $root -Force
 Copy-Item "$Repo/local.properties" $root
-Copy-Item "$PSScriptRoot/Batch.kt","$PSScriptRoot/AddressRanker.kt","$PSScriptRoot/StationEvidence.kt" "$root/$b"
+Copy-Item "$PSScriptRoot/Batch.kt","$PSScriptRoot/AddressRanker.kt","$PSScriptRoot/StationEvidence.kt","$PSScriptRoot/CardRepair.kt" "$root/$b"
 New-Item -Force -ItemType Directory "$root/app/src/test/java" | Out-Null
 Copy-Item "$PSScriptRoot/RankTest.kt" "$root/app/src/test/java"
 Copy-Item "$PSScriptRoot/AndroidManifest.xml" "$root/app/src/main"
