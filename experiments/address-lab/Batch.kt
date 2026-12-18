@@ -14,6 +14,7 @@ import org.json.JSONObject
 import java.io.File
 
 class Batch : Activity() {
+    private val stations = StationEvidence()
     private val job = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     override fun onDestroy() {
         job.cancel()
@@ -54,6 +55,14 @@ class Batch : Activity() {
         val low = predict(lines,coupon)
         val baseEnd = elapsedRealtimeNanos()
         rank(low,lines)
+        val evidence = mutableListOf<String>()
+        for (i in 0 until low.length()) {
+            val row = low.getJSONObject(i)
+            val normalized = stations.normalize(row.getString("rank"))
+            row.put("normalized", normalized).put("history", stations.restore(normalized))
+            if (row.getString("type") == "pickup_parcel") evidence.add(normalized)
+        }
+        stations.observeFrame(evidence)
         val rankEnd = elapsedRealtimeNanos()
         val anchors = lines.filter { Regex("取件|取货|待取|代收点|凭.{1,14}到").containsMatchIn(it.text) }
             .mapNotNull { it.boundingBox }

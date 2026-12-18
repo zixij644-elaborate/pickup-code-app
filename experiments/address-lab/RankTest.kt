@@ -17,4 +17,19 @@ class RankTest {
     @Test fun replaceJunk() = assertTrue(pick(line("阳光路北段店"),old="代收点存放").contains("北段店"))
     @Test fun noEvidence() = assertEquals("",pick(line("待收货"),old="待收货"))
     @Test fun separatedCode() = assertFalse(pick(line("东路西街"),line("取件码123456",28)).contains("123456"))
+
+    private fun history(vararg names:String) = StationEvidence().apply {
+        repeat(2) { observeFrame(names.toList()) }
+    }
+    @Test fun blockMerchant() = assertEquals("", StationEvidence().normalize("百货专卖店"))
+    @Test fun vocabulary() = assertEquals("宿舍楼", StationEvidence().normalize("宿含楼"))
+    @Test fun oneObservationDoesNotCountTwice() {
+        val cache=StationEvidence()
+        cache.observeFrame(listOf("阳光路卫生所对面","阳光路卫生所对面"))
+        assertEquals("阳光路卫牛所对面",cache.restore("阳光路卫牛所对面"))
+    }
+    @Test fun singleEdit() = assertEquals("阳光路卫生所对面",history("阳光路卫生所对面").restore("阳光路卫牛所对面"))
+    @Test fun conflictingCabinets() = assertEquals("阳光路东门口2号柜",history("阳光路东门口1号柜").restore("阳光路东门口2号柜"))
+    @Test fun conflictingDirection() = assertEquals("阳光路西门口2号柜",history("阳光路东门口2号柜").restore("阳光路西门口2号柜"))
+    @Test fun ambiguous() = assertEquals("阳光路卫牛所对面",history("阳光路卫生所对面","阳光路卫星所对面").restore("阳光路卫牛所对面"))
 }

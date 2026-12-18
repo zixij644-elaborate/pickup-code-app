@@ -39,8 +39,8 @@ def grade(p,k,arm):
  if clean(addr) in s:return '完整'
  return '站点'
 
-arms=[('pred','on'),('pred','rank'),('hd','rank')]
-names=['原版','评分拼接','评分拼接及高清']
+arms=[('pred','on'),('pred','rank'),('hd','rank'),('pred','normalized'),('pred','history')]
+names=['原版','评分拼接','评分拼接及高清','词级纠错及商家过滤','历史近似匹配']
 def match(r,c,key,arm):
  source,field=arm
  p=next((p for p in r[source] if p['code'].upper()==c and p['type']=='pickup_parcel'),None)
