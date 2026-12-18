@@ -39,8 +39,8 @@ def grade(p,k,arm):
  if clean(addr) in s:return '完整'
  return '站点'
 
-arms=[('pred','on'),('pred','rank'),('hd','rank'),('pred','normalized'),('pred','history')]
-names=['原版','评分拼接','评分拼接及高清','词级纠错及商家过滤','历史近似匹配']
+arms=[('pred','on'),('pred','rank'),('pred','normalized'),('pred','history'),('fused','history')]
+names=['原版','评分拼接','词级纠错及商家过滤','历史近似匹配','选择性高清融合']
 def match(r,c,key,arm):
  source,field=arm
  p=next((p for p in r[source] if p['code'].upper()==c and p['type']=='pickup_parcel'),None)
@@ -52,8 +52,8 @@ def export(file,header,items):
  with open(file,'w',encoding='utf-8-sig',newline='') as f:
   w=csv.writer(f);w.writerow(header);w.writerows(items)
 export('targets.csv',['图号','目标','版式',*names],rows)
-timings=[[r['id'],int(r['retry']),int(r['used']),r['ms'],r['rankMs'],r['hdMs'],r['ms']+r['rankMs']+r['hdMs']] for r in raw]
-export('timing.csv',['图号','高清触发','高清采用','原版ms','评分增量ms','高清增量ms','总计ms'],timings)
+timings=[[r['id'],int(r['retry']),int(r['used']),r['ms'],r['rankMs'],r['hdMs'],r['ms']+r['rankMs']+r['hdMs'],r['added'],r['filled']] for r in raw]
+export('timing.csv',['图号','高清触发','高清采用','原版ms','评分增量ms','高清增量ms','总计ms','新增码','补空址'],timings)
 report=[]
 for j,(source,field) in enumerate(arms):
  col=j+3

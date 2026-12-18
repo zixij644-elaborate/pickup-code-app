@@ -39,4 +39,13 @@ class StationEvidence {
         if (value.length !in 7..40 || noise.containsMatchIn(value)) return value
         return counts.filter { (s,n) -> n>=2 && close(s,value) }.keys.singleOrNull() ?: value
     }
+
+    fun shouldRetry(markers:Int, parcels:Int, missing:Boolean) =
+        markers > parcels || (parcels > 0 && missing)
+
+    fun allowExtras(low:Set<String>, hd:Set<String>, markers:Int) =
+        hd.containsAll(low) && hd.size in (low.size+1)..markers
+
+    fun fill(current:String, alternative:String):String =
+        if (current.isBlank() && reliable(alternative)) alternative else current
 }

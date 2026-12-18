@@ -62,14 +62,15 @@ class Batch : Activity() {
             row.put("normalized", normalized).put("history", stations.restore(normalized))
             if (row.getString("type") == "pickup_parcel") evidence.add(normalized)
         }
-        stations.observeFrame(evidence)
+
         val rankEnd = elapsedRealtimeNanos()
         val anchors = lines.filter { Regex("取件|取货|待取|代收点|凭.{1,14}到").containsMatchIn(it.text) }
             .mapNotNull { it.boundingBox }
-        val retry = !coupon && (anchors.isNotEmpty() || low.length()>0 &&
-            (0 until low.length()).any { low.getJSONObject(it).getString("type")=="pickup_parcel" })
-        var high = low
-        var used = false
+        val markers = lines.count { "取件码" in it.text || "取件出示" in it.text }
+        val retry = !coupon && stations.shouldRetry(markers,parcelCount(low),evidence.any { it.isBlank() })
+        val fused = JSONArray(low.toString())
+        var added = 0
+        var filled = 0
         if (retry) {
             val original = checkNotNull(android.graphics.BitmapFactory.decodeFile(file.path))
             val scale = original.height.toDouble()/height
@@ -83,17 +84,39 @@ class Batch : Activity() {
             }
             val candidates = predict(hd,false)
             rank(candidates,hd)
-            if (parcelCount(candidates)>0 && parcelCount(candidates)>=parcelCount(low)) {
-                high = candidates
-                used = true
+            val first = parcelMap(fused)
+            val second = parcelMap(candidates)
+            for ((code, row) in first) {
+                val candidate = second[code] ?: continue
+                val originalAddress = row.getString("history")
+                val result = stations.fill(originalAddress,stations.normalize(candidate.getString("rank")))
+                if (result != originalAddress) {
+                    row.put("history",result)
+                    filled++
+                }
+            }
+            if (stations.allowExtras(first.keys,second.keys,markers)) {
+                for ((code,row) in second) {
+                    if (code in first || row.getDouble("confidence") < 0.75) continue
+                    val address = stations.fill("",stations.normalize(row.getString("rank")))
+                    if (address.isBlank()) continue
+                    fused.put(row.put("history",address))
+                    added++
+                }
             }
         }
+        stations.observeFrame(evidence)
         val end = elapsedRealtimeNanos()
         return JSONObject().put("ocr",(t1-t0)/1e6).put("ms",(baseEnd-start)/1e6)
             .put("rankMs",(rankEnd-baseEnd)/1e6).put("hdMs",(end-rankEnd)/1e6)
-            .put("retry",retry).put("used",used).put("hd",high)
+            .put("retry",retry).put("used",added+filled>0).put("fused",fused)
+            .put("added",added).put("filled",filled)
             .put("lines",lines.size).put("coupon",coupon).put("pred",low)
     }
+
+    private fun parcelMap(rows:JSONArray) = (0 until rows.length()).map { rows.getJSONObject(it) }
+        .filter { it.getString("type")=="pickup_parcel" }
+        .associateBy { it.getString("code").uppercase() }
 
     private fun parcelCount(rows:JSONArray) = (0 until rows.length()).count {
         rows.getJSONObject(it).getString("type")=="pickup_parcel"

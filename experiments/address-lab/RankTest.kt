@@ -32,4 +32,11 @@ class RankTest {
     @Test fun conflictingCabinets() = assertEquals("阳光路东门口2号柜",history("阳光路东门口1号柜").restore("阳光路东门口2号柜"))
     @Test fun conflictingDirection() = assertEquals("阳光路西门口2号柜",history("阳光路东门口2号柜").restore("阳光路西门口2号柜"))
     @Test fun ambiguous() = assertEquals("阳光路卫牛所对面",history("阳光路卫生所对面","阳光路卫星所对面").restore("阳光路卫牛所对面"))
+
+    @Test fun noWholeGroupReplacement() = assertFalse(StationEvidence().allowExtras(setOf("a"),setOf("b","c"),2))
+    @Test fun missingCode() = assertTrue(StationEvidence().allowExtras(setOf("a"),setOf("a","b"),2))
+    @Test fun excessCodes() = assertFalse(StationEvidence().allowExtras(setOf("a"),setOf("a","b"),1))
+    @Test fun preserveFirstPass() = assertEquals("原地址", StationEvidence().fill("原地址","阳光路卫生所对面"))
+    @Test fun fillBlank() = assertEquals("阳光路卫生所对面", StationEvidence().fill("","阳光路卫生所对面"))
+    @Test fun skipComplete() = assertFalse(StationEvidence().shouldRetry(2,2,false))
 }
