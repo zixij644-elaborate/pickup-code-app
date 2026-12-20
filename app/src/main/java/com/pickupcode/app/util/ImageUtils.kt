@@ -3,7 +3,10 @@ package com.pickupcode.app.util
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Rect
 import android.net.Uri
+import android.os.Build
 import java.io.File
 import java.io.FileOutputStream
 
@@ -49,6 +52,118 @@ object ImageUtils {
             }
         } catch (_: Exception) {
             bmp
+        }
+    }
+
+    /** 高清局部复扫的内存上限：单块裁剪区最多 800 万像素（ARGB_8888 约 32MB）、最长边 ≤ 3200px。 */
+    private const val MAX_HD_REGION_PIXELS = 8_000_000L
+    private const val MAX_HD_REGION_SIDE = 3200
+
+    /**
+     * 带内存上限保护的高清局部区域解码（供选择性二次 OCR 复扫使用）：
+     * - 使用 [BitmapRegionDecoder] 仅解码裁剪带，绝不把超长拼接原图整张载入内存；
+     * - 若原图分辨率未高于首轮 [pass1LongSide]，直接返回 null 避免白跑；
+     * - 裁剪区自动按 [MAX_HD_REGION_PIXELS] 与 [MAX_HD_REGION_SIDE] 计算采样倍数并捕获 OOM。
+     *
+     * @param topRatio 裁剪上边界占首轮已旋转图高度比例 `[0, 1]`
+     * @param bottomRatio 裁剪下边界占首轮已旋转图高度比例 `[0, 1]`
+     */
+    fun decodeHighResRegion(
+        context: Context,
+        uri: Uri,
+        topRatio: Float,
+        bottomRatio: Float,
+        pass1LongSide: Int
+    ): Bitmap? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, bounds)
+            }
+            val rawW = bounds.outWidth
+            val rawH = bounds.outHeight
+            if (rawW <= 0 || rawH <= 0) return null
+            if (maxOf(rawW, rawH) <= pass1LongSide) return null
+
+            val rotation = try {
+                context.contentResolver.openInputStream(uri)?.use {
+                    androidx.exifinterface.media.ExifInterface(it).rotationDegrees
+                } ?: 0
+            } catch (_: Exception) {
+                0
+            }
+
+            val top = topRatio.coerceIn(0f, 1f)
+            val bottom = bottomRatio.coerceIn(top, 1f)
+            if (bottom - top < 0.02f) return null
+
+            val rect = when (rotation) {
+                90 -> Rect(
+                    (rawW * top).toInt().coerceIn(0, rawW - 1),
+                    0,
+                    (rawW * bottom).toInt().coerceIn(1, rawW),
+                    rawH
+                )
+                180 -> Rect(
+                    0,
+                    (rawH * (1f - bottom)).toInt().coerceIn(0, rawH - 1),
+                    rawW,
+                    (rawH * (1f - top)).toInt().coerceIn(1, rawH)
+                )
+                270 -> Rect(
+                    (rawW * (1f - bottom)).toInt().coerceIn(0, rawW - 1),
+                    0,
+                    (rawW * (1f - top)).toInt().coerceIn(1, rawW),
+                    rawH
+                )
+                else -> Rect(
+                    0,
+                    (rawH * top).toInt().coerceIn(0, rawH - 1),
+                    rawW,
+                    (rawH * bottom).toInt().coerceIn(1, rawH)
+                )
+            }
+            val regW = rect.width()
+            val regH = rect.height()
+            if (regW <= 0 || regH <= 0) return null
+
+            var sample = 1
+            while (
+                (regW.toLong() / sample) * (regH.toLong() / sample) > MAX_HD_REGION_PIXELS ||
+                maxOf(regW / sample, regH / sample) > MAX_HD_REGION_SIDE
+            ) {
+                sample *= 2
+            }
+
+            val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
+                val decoder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    BitmapRegionDecoder.newInstance(stream)
+                } else {
+                    @Suppress("DEPRECATION")
+                    BitmapRegionDecoder.newInstance(stream, false)
+                } ?: return@use null
+                try {
+                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    decoder.decodeRegion(rect, opts)
+                } finally {
+                    decoder.recycle()
+                }
+            } ?: return null
+
+            if (rotation == 0) {
+                decoded
+            } else {
+                val matrix = android.graphics.Matrix().apply { postRotate(rotation.toFloat()) }
+                val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+                if (rotated !== decoded) decoded.recycle()
+                rotated
+            }
+        } catch (oom: OutOfMemoryError) {
+            android.util.Log.w("ImageUtils", "高清局部复扫触发内存保护，回退首轮结果", oom)
+            null
+        } catch (e: Exception) {
+            android.util.Log.w("ImageUtils", "高清局部解码失败，回退首轮结果: ${e.message}")
+            null
         }
     }
 

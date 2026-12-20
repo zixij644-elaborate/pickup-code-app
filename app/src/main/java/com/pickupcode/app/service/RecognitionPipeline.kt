@@ -6,8 +6,11 @@ import com.pickupcode.app.BuildConfig
 import com.pickupcode.app.data.CodeHistory
 import com.pickupcode.app.data.CodeRepository
 import com.pickupcode.app.extractor.AddressExtractor
+import com.pickupcode.app.extractor.AddressRanker
+import com.pickupcode.app.extractor.CardRepair
 import com.pickupcode.app.extractor.CodeExtractor
 import com.pickupcode.app.extractor.ExpiryExtractor
+import com.pickupcode.app.extractor.StationEvidence
 import com.pickupcode.app.learner.CommonStationStore
 import com.pickupcode.app.notification.CodeNotificationManager
 import com.pickupcode.app.ocr.OCREngine
@@ -61,6 +64,7 @@ object RecognitionPipeline {
         aiAddressHints: Map<String, String> = emptyMap(),
         aiCabinetHints: Map<String, String> = emptyMap(),
         aiUsedImage: Boolean = false,
+        hdAddressHints: Map<String, String> = emptyMap(),
         guardIdentityPage: Boolean = false,
         repo: CodeRepository
     ): List<SavedCode> {
@@ -71,11 +75,29 @@ object RecognitionPipeline {
             return emptyList()
         }
         val orderedLines = OCREngine.sortReadingOrder(lines)
+        val rawAllCodes = allResults.map { it.first }
+        val deduped = mutableListOf<Pair<String, CodeExtractor.CodeType>>()
+        val seenKeys = mutableSetOf<String>()
+        for ((code, type) in allResults) {
+            val key = "${code.uppercase()}|$type"
+            if (!seenKeys.add(key)) continue
+            if (type == CodeExtractor.CodeType.pickup_parcel) {
+                val win = AddressExtractor.extractAddressForCode(orderedLines, code, rawAllCodes)
+                if (CardRepair.isVerification(orderedLines, code, win)) {
+                    if (BuildConfig.DEBUG) {
+                        Log.d("RecognitionPipeline", "过滤验证码语境候选: $code")
+                    }
+                    continue
+                }
+            }
+            deduped.add(code to type)
+        }
+        if (deduped.isEmpty()) return emptyList()
+
         val saved = mutableListOf<SavedCode>()
-        val seen = mutableSetOf<String>()
-        val allCodes = allResults.map { it.first }
+        val allCodes = deduped.map { it.first }
         // 同屏码数（多码时禁止跨卡全屏兜底）
-        val multiCode = allResults.distinctBy { "${it.first.uppercase()}|${it.second}" }.size > 1
+        val multiCode = deduped.size > 1
         // 仅单码同屏时允许全屏兜底；多码同屏宁缺毋滥，绝不把卡 A 地址广播给卡 B
         val fallbackAddr = if (multiCode) {
             ""
@@ -85,15 +107,29 @@ object RecognitionPipeline {
                 multiCodeOnScreen = false
             )
         }
-        // 预存地址视图只读一次，按每个码自己的卡片行分别匹配（避免全屏第一条覆盖其他卡）
+        // 预存地址视图与已确认的常用取件点只读一次
         val savedViews = com.pickupcode.app.learner.SavedAddressStore.matcherViews(context)
+        val frequentAddresses = buildList {
+            for (v in savedViews) add(v.fullName)
+            for (p in CommonStationStore.getPickupPoints(context)) {
+                if (p.count >= 2) add(p.name)
+            }
+        }
         val aiAddrUpper = aiAddressHints.entries.associate { it.key.uppercase() to it.value }
         val aiCabUpper = aiCabinetHints.entries.associate { it.key.uppercase() to it.value }
+        val hdAddrUpper = hdAddressHints.entries.associate { it.key.uppercase() to it.value }
 
-        for ((code, type) in allResults) {
-            val key = "${code.uppercase()}|$type"
-            if (key in seen) continue
-            seen.add(key)
+        val pickupMarkers = orderedLines.count { "取件码" in it.text || "取件出示" in it.text }
+        val parcelCount = deduped.count { it.second == CodeExtractor.CodeType.pickup_parcel }
+        val allowSingleCardRepair = deduped.size == 1 && parcelCount == 1 && pickupMarkers <= 1
+        val normalizedLines = if (allowSingleCardRepair) {
+            orderedLines.map { it.copy(text = StationEvidence.normalize(it.text)) }
+        } else {
+            emptyList()
+        }
+        val frameParcelEvidence = mutableListOf<String>()
+
+        for ((code, type) in deduped) {
             val source = codeSources[code] ?: "unknown"
             val codeUpper = code.uppercase()
 
@@ -102,7 +138,22 @@ object RecognitionPipeline {
             val savedTargetLines = if (cardLines.isNotEmpty()) cardLines else if (multiCode) emptyList() else orderedLines
             val savedAddr = com.pickupcode.app.extractor.SavedAddressMatcher.match(savedTargetLines, savedViews)
                 ?.fullName.orEmpty()
-            val localAddr = perCodeAddr.ifBlank { fallbackAddr }
+            val baseLocalAddr = perCodeAddr.ifBlank { fallbackAddr }
+            val localAddr = if (type == CodeExtractor.CodeType.pickup_parcel) {
+                val rankCard = if (!multiCode) orderedLines else cardLines
+                val ranked = AddressRanker.choose(rankCard, code, baseLocalAddr)
+                val normalized = StationEvidence.normalize(ranked)
+                if (normalized.isNotBlank()) frameParcelEvidence.add(normalized)
+                val restored = StationEvidence.shared.restore(normalized, frequentAddresses)
+                val hdFilled = StationEvidence.shared.fill(restored, hdAddrUpper[codeUpper].orEmpty())
+                if (allowSingleCardRepair) {
+                    CardRepair.repair(normalizedLines, hdFilled, StationEvidence.normalize(perCodeAddr))
+                } else {
+                    hdFilled
+                }
+            } else {
+                baseLocalAddr
+            }
             val aiAddr = aiAddrUpper[codeUpper].orEmpty()
             // 地址优先级：
             // - 预存完整名称永远最高；
@@ -164,6 +215,9 @@ object RecognitionPipeline {
             if (type == CodeExtractor.CodeType.pickup_parcel && effAddr.isNotBlank()) {
                 CommonStationStore.recordCode(context, effAddr, rawSnippet)
             }
+        }
+        if (frameParcelEvidence.isNotEmpty()) {
+            StationEvidence.shared.observeFrame(frameParcelEvidence)
         }
         return saved
     }

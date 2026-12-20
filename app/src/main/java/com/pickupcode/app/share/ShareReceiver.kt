@@ -11,11 +11,14 @@ import com.pickupcode.app.BuildConfig
 import com.pickupcode.app.data.AppDatabase
 import com.pickupcode.app.data.CodeHistory
 import com.pickupcode.app.extractor.AIExtractor
+import com.pickupcode.app.extractor.AddressExtractor
+import com.pickupcode.app.extractor.AddressRanker
+import com.pickupcode.app.extractor.BrandResolver
+import com.pickupcode.app.extractor.CardRepair
 import com.pickupcode.app.extractor.CodeExtractor
 import com.pickupcode.app.extractor.CodeValidator
-import com.pickupcode.app.extractor.AddressExtractor
-import com.pickupcode.app.extractor.BrandResolver
 import com.pickupcode.app.extractor.CouponDetector
+import com.pickupcode.app.extractor.StationEvidence
 import com.pickupcode.app.geocoder.GeocoderVerifier
 import com.pickupcode.app.kuaidi100.Kuaidi100Verifier
 import com.pickupcode.app.ocr.OCREngine
@@ -466,13 +469,27 @@ object ShareReceiver {
             }
 
             // 识别到结果才保存共享图片（详情页截图用）
+            val pass1Size = bitmap.width to bitmap.height
             val screenshotPath = withContext(Dispatchers.IO) {
                 ImageUtils.saveJpeg(context, "shared_images", "share", bitmap)
             }
 
             val address = AddressExtractor.extractAddressFromStores(context, lines, allText)
             val snippet = "$sourceLabel | ${lines.joinToString(" ") { it.text }}"
-            extractAndNotify(context, lines, snippet, screenshotPath, address, scope, coupons, shareSource, aiImage, runId)
+            extractAndNotify(
+                context = context,
+                lines = lines,
+                rawSnippet = snippet,
+                screenshotPath = screenshotPath,
+                address = address,
+                scope = scope,
+                coupons = coupons,
+                shareSource = shareSource,
+                aiImageBase64 = aiImage,
+                runId = runId,
+                sourceImageUri = uri,
+                pass1Size = pass1Size
+            )
         } finally {
             if (!bitmap.isRecycled) bitmap.recycle()
         }
@@ -488,7 +505,9 @@ object ShareReceiver {
         coupons: List<CouponDetector.CouponResult> = emptyList(),
         shareSource: ShareSource? = null,
         aiImageBase64: String? = null,
-        runId: Long = runSeq.incrementAndGet()
+        runId: Long = runSeq.incrementAndGet(),
+        sourceImageUri: Uri? = null,
+        pass1Size: Pair<Int, Int>? = null
     ) {
         val shareSourcePkg = shareSource?.pkg ?: ""
         val shareSourceName = shareSource?.name ?: ""
@@ -500,6 +519,8 @@ object ShareReceiver {
         // AI（视觉通道）读到的地址/柜号：code → 值，稍后交给管线在本地取不到时填空
         val aiAddressHints = mutableMapOf<String, String>()
         val aiCabinetHints = mutableMapOf<String, String>()
+        // 选择性高清局部复扫补全的快递地址（仅填首轮空地址，不覆盖已有地址）
+        val hdAddressHints = mutableMapOf<String, String>()
 
         // 券码：检测到二维码/条码并解码，code = 解码内容；不需要正则
         var hasCoupon = false
@@ -549,6 +570,21 @@ object ShareReceiver {
                     if (!typeOk) filteredByTypeCount++
                     else if (!confOk) filteredByConfCount++
                 }
+            }
+
+            // 选择性高清局部二次 OCR 复扫（仅在分享图片疑似漏码或快递码缺地址时触发，受 BitmapRegionDecoder 内存上限保护）
+            if (sourceImageUri != null && pass1Size != null && settings.enableParcelCodes) {
+                runSelectiveHdRescan(
+                    context = context,
+                    uri = sourceImageUri,
+                    pass1Size = pass1Size,
+                    pass1Lines = lines,
+                    pass1FullAddress = address,
+                    allResults = allResults,
+                    hdAddressHints = hdAddressHints,
+                    settings = settings,
+                    runId = runId
+                )
             }
 
             // AI 补识别：与短信路径对齐，设超时预算，超时仅用正则结果，绝不拖死落库/通知。
@@ -649,6 +685,7 @@ object ShareReceiver {
             aiAddressHints = aiAddressHints,
             aiCabinetHints = aiCabinetHints,
             aiUsedImage = aiUsedImage,
+            hdAddressHints = hdAddressHints,
             repo = db.repository
         )
         if (saved.isEmpty()) {
@@ -677,6 +714,129 @@ object ShareReceiver {
             allResults = allResults.map { it.code to it.type },
             repo = db.repository
         )
+    }
+
+    private val HD_ANCHOR_REGEX = Regex("取件|取货|待取|代收点|凭.{1,14}到")
+
+    /**
+     * 选择性高清局部二次 OCR 复扫：
+     * 仅在「取件标签数 > 已识别快递码数」或「快递码存在空地址」时触发，
+     * 借 [ImageUtils.decodeHighResRegion] 按锚点裁带解码（受内存上限保护），
+     * 保守融合：只补空地址，且仅在高清结果完整保留首轮所有快递码且不超标签数时补充高置信（≥0.75）新码。
+     */
+    private suspend fun runSelectiveHdRescan(
+        context: Context,
+        uri: Uri,
+        pass1Size: Pair<Int, Int>,
+        pass1Lines: List<OCREngine.TextLine>,
+        pass1FullAddress: String,
+        allResults: MutableList<CodeExtractor.ExtractedCode>,
+        hdAddressHints: MutableMap<String, String>,
+        settings: AppPreferences.Settings,
+        runId: Long
+    ) {
+        val (pass1W, pass1H) = pass1Size
+        if (pass1W <= 0 || pass1H <= 0) return
+
+        val ordered1 = OCREngine.sortReadingOrder(pass1Lines)
+        val allCodes1 = allResults.map { it.code }
+        val multi1 = allResults.distinctBy { it.code.uppercase() to it.type }.size > 1
+        val text1 = ordered1.joinToString(" ") { it.text }
+        val parcels1 = allResults
+            .filter { it.type == CodeExtractor.CodeType.pickup_parcel }
+            .distinctBy { it.code.uppercase() }
+            .filterNot { r ->
+                val win = AddressExtractor.extractAddressForCode(ordered1, r.code, allCodes1)
+                CardRepair.isVerification(ordered1, r.code, win)
+            }
+
+        val pass1Addresses = LinkedHashMap<String, String>(parcels1.size)
+        for (r in parcels1) {
+            val local = AddressExtractor.extractAddressForCode(ordered1, r.code, allCodes1)
+            val resolved = AddressExtractor.resolveAddress(ordered1, text1, local, pass1FullAddress, multi1)
+            val card = if (!multi1) ordered1 else AddressExtractor.cardLinesForCode(ordered1, r.code, allCodes1)
+            val ranked = AddressRanker.choose(card, r.code, resolved)
+            pass1Addresses[r.code.uppercase()] = StationEvidence.normalize(ranked)
+        }
+
+        val markers = pass1Lines.count { "取件码" in it.text || "取件出示" in it.text }
+        val missingAddress = pass1Addresses.values.any { it.isBlank() }
+        if (!StationEvidence.shared.shouldRetry(markers, parcels1.size, missingAddress)) return
+
+        val anchors = pass1Lines.filter { HD_ANCHOR_REGEX.containsMatchIn(it.text) }.mapNotNull { it.boundingBox }
+        val paddingPx = pass1W * 0.48f
+        val topPx = ((anchors.minOfOrNull { it.top } ?: 0) - paddingPx).coerceAtLeast(0f)
+        val bottomPx = ((anchors.maxOfOrNull { it.bottom } ?: pass1H) + paddingPx).coerceAtMost(pass1H.toFloat())
+        val topRatio = topPx / pass1H
+        val bottomRatio = bottomPx / pass1H
+
+        _status.value = ShareStatus.Running(runId, "正在高清局部复扫补全地址与漏码…")
+        val hdBitmap = withContext(Dispatchers.IO) {
+            ImageUtils.decodeHighResRegion(context, uri, topRatio, bottomRatio, maxOf(pass1W, pass1H))
+        } ?: return
+
+        val hdLines = try {
+            withContext(Dispatchers.Default) { OCREngine.recognize(hdBitmap) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "高清局部 OCR 失败，保留首轮结果: ${e.message}")
+            return
+        } finally {
+            if (!hdBitmap.isRecycled) hdBitmap.recycle()
+        }
+        if (hdLines.isEmpty()) return
+
+        val hdOrdered = OCREngine.sortReadingOrder(hdLines)
+        val hdText = hdOrdered.joinToString(" ") { it.text }
+        val hdFullAddr = AddressExtractor.extractAddressFromStores(context, hdOrdered, hdText)
+        val hdExtracted = withContext(Dispatchers.Default) {
+            CodeExtractor.extract(hdLines, context = context, source = "share")
+        }.filter {
+            it.type == CodeExtractor.CodeType.pickup_parcel &&
+                it.confidence >= settings.confidenceThreshold
+        }.distinctBy { it.code.uppercase() }
+
+        val hdCodesList = hdExtracted.map { it.code }
+        val hdMulti = hdExtracted.size > 1
+        val hdParcelMap = LinkedHashMap<String, Pair<CodeExtractor.ExtractedCode, String>>()
+        for (r in hdExtracted) {
+            val local = AddressExtractor.extractAddressForCode(hdOrdered, r.code, hdCodesList)
+            if (CardRepair.isVerification(hdOrdered, r.code, local)) continue
+            val resolved = AddressExtractor.resolveAddress(hdOrdered, hdText, local, hdFullAddr, hdMulti)
+            val card = if (!hdMulti) hdOrdered else AddressExtractor.cardLinesForCode(hdOrdered, r.code, hdCodesList)
+            val ranked = StationEvidence.normalize(AddressRanker.choose(card, r.code, resolved))
+            hdParcelMap[r.code.uppercase()] = r to ranked
+        }
+
+        var filled = 0
+        for ((codeUpper, pass1Addr) in pass1Addresses) {
+            val hdAddr = hdParcelMap[codeUpper]?.second ?: continue
+            val candidate = StationEvidence.shared.fill(pass1Addr, hdAddr)
+            if (candidate != pass1Addr) {
+                hdAddressHints[codeUpper] = candidate
+                filled++
+            }
+        }
+
+        var added = 0
+        if (StationEvidence.shared.allowExtras(pass1Addresses.keys, hdParcelMap.keys, markers)) {
+            for ((codeUpper, pair) in hdParcelMap) {
+                if (codeUpper in pass1Addresses) continue
+                val (extracted, hdAddr) = pair
+                if (extracted.confidence < 0.75f) continue
+                val reliableAddr = StationEvidence.shared.fill("", hdAddr)
+                if (reliableAddr.isBlank()) continue
+                if (allResults.none { it.code.equals(extracted.code, ignoreCase = true) && it.type == extracted.type }) {
+                    allResults.add(extracted)
+                    hdAddressHints[codeUpper] = reliableAddr
+                    added++
+                }
+            }
+        }
+        if (BuildConfig.DEBUG && (filled > 0 || added > 0)) {
+            Log.d(TAG, "高清局部复扫生效：补空地址=$filled，补漏码=$added")
+        }
     }
 
     /** 该类型是否被用户关闭（统一走 RecognitionPipeline，避免三份 switch 漂移） */
