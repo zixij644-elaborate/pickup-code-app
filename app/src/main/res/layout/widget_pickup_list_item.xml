@@ -74,11 +74,11 @@
     <!-- 右侧一键「已取」按钮 -->
     <ImageView
         android:id="@+id/widget_item_done"
-        android:layout_width="32dp"
-        android:layout_height="32dp"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
         android:background="@drawable/widget_action_btn_bg"
         android:contentDescription="@string/widget_action_done"
-        android:padding="7dp"
+        android:padding="8dp"
         android:src="@drawable/ic_check"
         android:tint="@color/widget_accent" />
 </LinearLayout>

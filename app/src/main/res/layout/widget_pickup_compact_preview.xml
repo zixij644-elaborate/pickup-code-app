@@ -43,20 +43,21 @@
             android:layout_weight="1" />
 
         <ImageView
-            android:layout_width="24dp"
-            android:layout_height="24dp"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
+            android:background="@drawable/widget_icon_btn_bg"
             android:contentDescription="@null"
-            android:padding="4dp"
+            android:padding="6dp"
             android:src="@drawable/ic_action_qr_code"
             android:tint="@color/widget_icon_tint" />
 
         <ImageView
-            android:layout_width="24dp"
-            android:layout_height="24dp"
-            android:layout_marginStart="4dp"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
+            android:layout_marginStart="5dp"
             android:background="@drawable/widget_action_btn_bg"
             android:contentDescription="@null"
-            android:padding="4dp"
+            android:padding="6dp"
             android:src="@drawable/ic_plus"
             android:tint="@color/widget_accent" />
     </LinearLayout>

@@ -6,7 +6,10 @@
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg"
     android:orientation="vertical"
-    android:padding="12dp"
+    android:paddingStart="12dp"
+    android:paddingTop="10dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="12dp"
     tools:ignore="UseAppTint">
 
     <!-- 顶栏：标题 + 待取数量 + 快捷身份码 + 手动添加 -->
@@ -33,7 +36,7 @@
                 android:maxLines="1"
                 android:text="@string/app_name"
                 android:textColor="@color/widget_text_primary"
-                android:textSize="14sp"
+                android:textSize="15sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -52,7 +55,7 @@
                 android:visibility="gone" />
         </LinearLayout>
 
-        <!-- 宽卡片：三家身份码直达（与 App 主页顶栏对齐） -->
+        <!-- 宽卡片：三家身份码直达（36dp 圆角底胶囊，热区充裕且与 + 按钮对齐） -->
         <LinearLayout
             android:id="@+id/widget_identity_group"
             android:layout_width="wrap_content"
@@ -62,28 +65,33 @@
 
             <ImageView
                 android:id="@+id/widget_btn_taobao"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="@drawable/widget_icon_btn_bg"
                 android:contentDescription="@string/widget_action_taobao"
-                android:padding="5dp"
+                android:padding="7dp"
                 android:src="@drawable/ic_brand_taobao"
                 android:tint="@color/widget_icon_tint" />
 
             <ImageView
                 android:id="@+id/widget_btn_cainiao"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/widget_icon_btn_bg"
                 android:contentDescription="@string/widget_action_cainiao"
-                android:padding="5dp"
+                android:padding="7dp"
                 android:src="@drawable/ic_brand_cainiao"
                 android:tint="@color/widget_icon_tint" />
 
             <ImageView
                 android:id="@+id/widget_btn_pinduoduo"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/widget_icon_btn_bg"
                 android:contentDescription="@string/widget_action_pinduoduo"
-                android:padding="5dp"
+                android:padding="7dp"
                 android:src="@drawable/ic_brand_pinduoduo"
                 android:tint="@color/widget_icon_tint" />
         </LinearLayout>
@@ -91,22 +99,23 @@
         <!-- 窄卡片回退：单图标打开身份码页 -->
         <ImageView
             android:id="@+id/widget_btn_identity"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="@drawable/widget_icon_btn_bg"
             android:contentDescription="@string/widget_action_identity"
-            android:padding="5dp"
+            android:padding="7dp"
             android:src="@drawable/ic_action_qr_code"
             android:tint="@color/widget_icon_tint"
             android:visibility="gone" />
 
         <ImageView
             android:id="@+id/widget_btn_add"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
-            android:layout_marginStart="4dp"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="6dp"
             android:background="@drawable/widget_action_btn_bg"
             android:contentDescription="@string/widget_action_add"
-            android:padding="6dp"
+            android:padding="7dp"
             android:src="@drawable/ic_plus"
             android:tint="@color/widget_accent" />
     </LinearLayout>

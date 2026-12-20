@@ -20,6 +20,7 @@ internal object PickupWidgetTheme {
         @DrawableRes val rootBg: Int,
         @DrawableRes val itemBg: Int,
         @DrawableRes val badgeBg: Int,
+        @DrawableRes val iconBtnBg: Int,
         @DrawableRes val actionBg: Int,
         @ColorInt val textPrimary: Int,
         @ColorInt val textSecondary: Int,
@@ -37,6 +38,7 @@ internal object PickupWidgetTheme {
             rootBg = R.drawable.widget_bg_light,
             itemBg = R.drawable.widget_item_bg_light,
             badgeBg = R.drawable.widget_badge_bg_light,
+            iconBtnBg = R.drawable.widget_icon_btn_bg_light,
             actionBg = R.drawable.widget_action_btn_bg_light,
             textPrimary = ContextCompat.getColor(context, R.color.widget_text_primary_light),
             textSecondary = ContextCompat.getColor(context, R.color.widget_text_secondary_light),
@@ -51,6 +53,7 @@ internal object PickupWidgetTheme {
             rootBg = R.drawable.widget_bg_dark,
             itemBg = R.drawable.widget_item_bg_dark,
             badgeBg = R.drawable.widget_badge_bg_dark,
+            iconBtnBg = R.drawable.widget_icon_btn_bg_dark,
             actionBg = R.drawable.widget_action_btn_bg_dark,
             textPrimary = ContextCompat.getColor(context, R.color.widget_text_primary_dark),
             textSecondary = ContextCompat.getColor(context, R.color.widget_text_secondary_dark),
@@ -93,9 +96,13 @@ internal object PickupWidgetTheme {
         views.setTextColor(R.id.widget_title, p.textPrimary)
         views.setInt(R.id.widget_count_badge, "setBackgroundResource", p.badgeBg)
         views.setTextColor(R.id.widget_count_badge, p.onAccentContainer)
+        views.setInt(R.id.widget_btn_taobao, "setBackgroundResource", p.iconBtnBg)
         views.setInt(R.id.widget_btn_taobao, "setColorFilter", p.iconTint)
+        views.setInt(R.id.widget_btn_cainiao, "setBackgroundResource", p.iconBtnBg)
         views.setInt(R.id.widget_btn_cainiao, "setColorFilter", p.iconTint)
+        views.setInt(R.id.widget_btn_pinduoduo, "setBackgroundResource", p.iconBtnBg)
         views.setInt(R.id.widget_btn_pinduoduo, "setColorFilter", p.iconTint)
+        views.setInt(R.id.widget_btn_identity, "setBackgroundResource", p.iconBtnBg)
         views.setInt(R.id.widget_btn_identity, "setColorFilter", p.iconTint)
         views.setInt(R.id.widget_btn_add, "setBackgroundResource", p.actionBg)
         views.setInt(R.id.widget_btn_add, "setColorFilter", p.accent)
@@ -119,6 +126,7 @@ internal object PickupWidgetTheme {
         views.setTextColor(R.id.widget_compact_title, p.textPrimary)
         views.setInt(R.id.widget_compact_count, "setBackgroundResource", p.badgeBg)
         views.setTextColor(R.id.widget_compact_count, p.onAccentContainer)
+        views.setInt(R.id.widget_compact_identity, "setBackgroundResource", p.iconBtnBg)
         views.setInt(R.id.widget_compact_identity, "setColorFilter", p.iconTint)
         views.setInt(R.id.widget_compact_add, "setBackgroundResource", p.actionBg)
         views.setInt(R.id.widget_compact_add, "setColorFilter", p.accent)

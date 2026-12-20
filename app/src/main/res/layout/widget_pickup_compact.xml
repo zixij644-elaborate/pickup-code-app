@@ -6,7 +6,10 @@
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg"
     android:orientation="vertical"
-    android:padding="12dp"
+    android:paddingStart="12dp"
+    android:paddingTop="10dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="12dp"
     tools:ignore="UseAppTint">
 
     <!-- 顶栏：待取数量 + 身份码 + 手动添加 -->
@@ -54,21 +57,22 @@
 
         <ImageView
             android:id="@+id/widget_compact_identity"
-            android:layout_width="26dp"
-            android:layout_height="26dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:background="@drawable/widget_icon_btn_bg"
             android:contentDescription="@string/widget_action_identity"
-            android:padding="4dp"
+            android:padding="6dp"
             android:src="@drawable/ic_action_qr_code"
             android:tint="@color/widget_icon_tint" />
 
         <ImageView
             android:id="@+id/widget_compact_add"
-            android:layout_width="26dp"
-            android:layout_height="26dp"
-            android:layout_marginStart="4dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginStart="5dp"
             android:background="@drawable/widget_action_btn_bg"
             android:contentDescription="@string/widget_action_add"
-            android:padding="5dp"
+            android:padding="6dp"
             android:src="@drawable/ic_plus"
             android:tint="@color/widget_accent" />
     </LinearLayout>
@@ -155,8 +159,8 @@
 
                 <ImageView
                     android:id="@+id/widget_compact_single_done"
-                    android:layout_width="28dp"
-                    android:layout_height="28dp"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
                     android:background="@drawable/widget_action_btn_bg"
                     android:contentDescription="@string/widget_action_done"
                     android:padding="6dp"

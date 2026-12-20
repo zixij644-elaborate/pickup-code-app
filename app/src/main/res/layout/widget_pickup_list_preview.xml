@@ -43,36 +43,41 @@
             android:layout_weight="1" />
 
         <ImageView
-            android:layout_width="26dp"
-            android:layout_height="26dp"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:background="@drawable/widget_icon_btn_bg"
             android:contentDescription="@null"
-            android:padding="5dp"
+            android:padding="7dp"
             android:src="@drawable/ic_brand_taobao"
             android:tint="@color/widget_icon_tint" />
 
         <ImageView
-            android:layout_width="26dp"
-            android:layout_height="26dp"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="5dp"
+            android:background="@drawable/widget_icon_btn_bg"
             android:contentDescription="@null"
-            android:padding="5dp"
+            android:padding="7dp"
             android:src="@drawable/ic_brand_cainiao"
             android:tint="@color/widget_icon_tint" />
 
         <ImageView
-            android:layout_width="26dp"
-            android:layout_height="26dp"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="5dp"
+            android:background="@drawable/widget_icon_btn_bg"
             android:contentDescription="@null"
-            android:padding="5dp"
+            android:padding="7dp"
             android:src="@drawable/ic_brand_pinduoduo"
             android:tint="@color/widget_icon_tint" />
 
         <ImageView
-            android:layout_width="26dp"
-            android:layout_height="26dp"
-            android:layout_marginStart="4dp"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="5dp"
             android:background="@drawable/widget_action_btn_bg"
             android:contentDescription="@null"
-            android:padding="5dp"
+            android:padding="7dp"
             android:src="@drawable/ic_plus"
             android:tint="@color/widget_accent" />
     </LinearLayout>
