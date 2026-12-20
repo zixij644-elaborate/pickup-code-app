@@ -1,4 +1,49 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#6750A4</color>
+
+    <!-- 桌面卡片：跟随系统（浅色默认，夜间见 values-night/colors.xml） -->
+    <color name="widget_surface">@color/widget_surface_light</color>
+    <color name="widget_item_surface">@color/widget_item_surface_light</color>
+    <color name="widget_stroke">@color/widget_stroke_light</color>
+    <color name="widget_text_primary">@color/widget_text_primary_light</color>
+    <color name="widget_text_secondary">@color/widget_text_secondary_light</color>
+    <color name="widget_accent">@color/widget_accent_light</color>
+    <color name="widget_accent_container">@color/widget_accent_container_light</color>
+    <color name="widget_on_accent_container">@color/widget_on_accent_container_light</color>
+    <color name="widget_icon_tint">@color/widget_icon_tint_light</color>
+    <color name="widget_action_bg">@color/widget_action_bg_light</color>
+    <color name="widget_type_food">@color/widget_type_food_light</color>
+    <color name="widget_type_parcel">@color/widget_type_parcel_light</color>
+    <color name="widget_type_coupon">@color/widget_type_coupon_light</color>
+
+    <!-- 浅色 Sleek 调色板（与 Theme.kt LightColorScheme 对齐） -->
+    <color name="widget_surface_light">#FFFFFF</color>
+    <color name="widget_item_surface_light">#F3F4F6</color>
+    <color name="widget_stroke_light">#E5E7EB</color>
+    <color name="widget_text_primary_light">#111827</color>
+    <color name="widget_text_secondary_light">#6B7280</color>
+    <color name="widget_accent_light">#3B82F6</color>
+    <color name="widget_accent_container_light">#EFF6FF</color>
+    <color name="widget_on_accent_container_light">#2563EB</color>
+    <color name="widget_icon_tint_light">#1F2937</color>
+    <color name="widget_action_bg_light">#EFF6FF</color>
+    <color name="widget_type_food_light">#3B82F6</color>
+    <color name="widget_type_parcel_light">#8B5CF6</color>
+    <color name="widget_type_coupon_light">#F59E0B</color>
+
+    <!-- 深色 Sleek 调色板（与 Theme.kt DarkColorScheme 对齐） -->
+    <color name="widget_surface_dark">#182234</color>
+    <color name="widget_item_surface_dark">#243146</color>
+    <color name="widget_stroke_dark">#334155</color>
+    <color name="widget_text_primary_dark">#F1F5F9</color>
+    <color name="widget_text_secondary_dark">#94A3B8</color>
+    <color name="widget_accent_dark">#60A5FA</color>
+    <color name="widget_accent_container_dark">#1E3A5F</color>
+    <color name="widget_on_accent_container_dark">#93C5FD</color>
+    <color name="widget_icon_tint_dark">#E2E8F0</color>
+    <color name="widget_action_bg_dark">#1E3A5F</color>
+    <color name="widget_type_food_dark">#60A5FA</color>
+    <color name="widget_type_parcel_dark">#A78BFA</color>
+    <color name="widget_type_coupon_dark">#FBBF24</color>
 </resources>

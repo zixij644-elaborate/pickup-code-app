@@ -10,4 +10,20 @@
     <string name="a11y_main_description">使用本 App 请开启此项（不带括号的这条）。开启后：①快捷设置磁贴点击识别屏幕；②打开外卖/快递 App 时自动识别。建议同时在系统省电设置里允许本 App 后台运行。</string>
     <string name="a11y_volume_summary">仅作为系统「无障碍快捷方式」（双音量键）的触发通道</string>
     <string name="a11y_volume_description">除非你想用「同时按住两个音量键」快捷识别，否则这条保持关闭即可。开启方法：系统设置 → 无障碍 → 无障碍快捷方式 → 选择「码上闪记（音量键快捷方式）」，无需在列表中开启本条。</string>
+
+    <!-- 桌面卡片 -->
+    <string name="widget_list_label">待取码列表</string>
+    <string name="widget_list_description">在桌面滚动查看全部待取码，支持一键已取、快捷身份码与手动录入</string>
+    <string name="widget_compact_label">待取码摘要</string>
+    <string name="widget_compact_title">待取</string>
+    <string name="widget_compact_description">紧凑展示待取数量与最新取件码，轻巧不占屏</string>
+    <string name="widget_empty_title">暂无待取码</string>
+    <string name="widget_empty_hint">点右上角 + 录入，或分享截图识别</string>
+    <string name="widget_compact_empty_hint">点此打开主页</string>
+    <string name="widget_action_add">手动添加取件码</string>
+    <string name="widget_action_done">标记已取</string>
+    <string name="widget_action_identity">打开身份码</string>
+    <string name="widget_action_taobao">淘宝身份码</string>
+    <string name="widget_action_cainiao">菜鸟出库码</string>
+    <string name="widget_action_pinduoduo">拼多多身份码</string>
 </resources>

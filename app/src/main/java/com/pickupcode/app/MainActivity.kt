@@ -44,6 +44,7 @@ import com.pickupcode.app.ui.components.LocalSharedTransitionScope
 import com.pickupcode.app.ui.components.ManualCodeDialog
 import com.pickupcode.app.ui.components.UpdateAvailableDialog
 import com.pickupcode.app.util.UpdateChecker
+import com.pickupcode.app.widget.PickupWidgetIntents
 import com.pickupcode.app.ui.screens.CodeDetailScreen
 import com.pickupcode.app.ui.screens.EditField
 import com.pickupcode.app.ui.screens.DedupScreen
@@ -70,6 +71,10 @@ class MainActivity : ComponentActivity() {
     private var pendingDedup by mutableStateOf(false)
     // 收到新的分享/划词 Intent 时切回主页，确保用户立刻看到实时识别进度与结果状态条
     private var pendingShareHome by mutableStateOf(false)
+    // 桌面卡片直达目标（详情 / 手动录入 / 身份码页），在组合期 LaunchedEffect 消费后立即复位
+    private var pendingDetailCodeId by mutableLongStateOf(-1L)
+    private var pendingManualDialog by mutableStateOf(false)
+    private var pendingIdentityCode by mutableStateOf(false)
     // 开屏异步检测到的可用新版本（非空时弹出更新提示对话框）
     private var availableUpdate by mutableStateOf<UpdateChecker.ReleaseInfo?>(null)
 
@@ -131,6 +136,28 @@ class MainActivity : ComponentActivity() {
                 if (pendingShareHome) {
                     currentScreen = Screen.Home.name
                     pendingShareHome = false
+                }
+            }
+            LaunchedEffect(pendingDetailCodeId) {
+                val targetId = pendingDetailCodeId
+                if (targetId > 0) {
+                    selectedCodeId = targetId
+                    selectedCodeSnapshot = null
+                    currentScreen = Screen.Detail.name
+                    pendingDetailCodeId = -1L
+                }
+            }
+            LaunchedEffect(pendingManualDialog) {
+                if (pendingManualDialog) {
+                    currentScreen = Screen.Home.name
+                    showManualDialog = true
+                    pendingManualDialog = false
+                }
+            }
+            LaunchedEffect(pendingIdentityCode) {
+                if (pendingIdentityCode) {
+                    currentScreen = Screen.IdentityCode.name
+                    pendingIdentityCode = false
                 }
             }
 
@@ -265,11 +292,28 @@ class MainActivity : ComponentActivity() {
         consumeNotificationExtras(intent)
     }
 
-    /** B3: 读取并消费通知导航 extra（show_dedup → 跳转去重整理页）。 */
+    /** B3 + 桌面卡片：读取并消费通知/小组件导航 extra，消费后移除避免旋转/重建重复触发。 */
     private fun consumeNotificationExtras(intent: Intent) {
         if (intent.getBooleanExtra("show_dedup", false)) {
             intent.removeExtra("show_dedup")
             pendingDedup = true
+        }
+        val widgetCodeId = intent.getLongExtra(PickupWidgetIntents.EXTRA_OPEN_CODE_ID, -1L)
+        if (widgetCodeId > 0) {
+            intent.removeExtra(PickupWidgetIntents.EXTRA_OPEN_CODE_ID)
+            pendingDetailCodeId = widgetCodeId
+        }
+        if (intent.getBooleanExtra(PickupWidgetIntents.EXTRA_OPEN_MANUAL, false)) {
+            intent.removeExtra(PickupWidgetIntents.EXTRA_OPEN_MANUAL)
+            pendingManualDialog = true
+        }
+        if (intent.getBooleanExtra(PickupWidgetIntents.EXTRA_OPEN_IDENTITY, false)) {
+            intent.removeExtra(PickupWidgetIntents.EXTRA_OPEN_IDENTITY)
+            pendingIdentityCode = true
+        }
+        if (intent.getBooleanExtra(PickupWidgetIntents.EXTRA_OPEN_HOME, false)) {
+            intent.removeExtra(PickupWidgetIntents.EXTRA_OPEN_HOME)
+            pendingShareHome = true
         }
     }
 

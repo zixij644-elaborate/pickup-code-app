@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 桌面卡片：系统深色模式自动切换 -->
+    <color name="widget_surface">@color/widget_surface_dark</color>
+    <color name="widget_item_surface">@color/widget_item_surface_dark</color>
+    <color name="widget_stroke">@color/widget_stroke_dark</color>
+    <color name="widget_text_primary">@color/widget_text_primary_dark</color>
+    <color name="widget_text_secondary">@color/widget_text_secondary_dark</color>
+    <color name="widget_accent">@color/widget_accent_dark</color>
+    <color name="widget_accent_container">@color/widget_accent_container_dark</color>
+    <color name="widget_on_accent_container">@color/widget_on_accent_container_dark</color>
+    <color name="widget_icon_tint">@color/widget_icon_tint_dark</color>
+    <color name="widget_action_bg">@color/widget_action_bg_dark</color>
+    <color name="widget_type_food">@color/widget_type_food_dark</color>
+    <color name="widget_type_parcel">@color/widget_type_parcel_dark</color>
+    <color name="widget_type_coupon">@color/widget_type_coupon_dark</color>
+</resources>

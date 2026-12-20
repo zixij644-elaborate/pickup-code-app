@@ -152,6 +152,47 @@
             </intent-filter>
         </receiver>
 
+        <!-- 桌面卡片无感中转页：承载列表项点击/已取与三家身份码直达（兼容 Android 14+ BAL） -->
+        <activity
+            android:name=".widget.WidgetTrampolineActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.PickupCode.WidgetTrampoline" />
+
+        <!-- 桌面卡片（4×2 可缩放）：待取码滚动列表 -->
+        <receiver
+            android:name=".widget.PickupListWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_list_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_pickup_list_info" />
+        </receiver>
+
+        <!-- 桌面卡片（2×2 紧凑）：待取码摘要 -->
+        <receiver
+            android:name=".widget.PickupCompactWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_compact_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_pickup_compact_info" />
+        </receiver>
+
+        <!-- 桌面卡片列表适配器服务 -->
+        <service
+            android:name=".widget.PickupListWidgetService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
         <!-- C4: 成绩卡图片分享 FileProvider -->
         <provider
             android:name="androidx.core.content.FileProvider"

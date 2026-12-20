@@ -6,39 +6,60 @@ import kotlinx.coroutines.flow.Flow
  * 统一数据仓库——三条识别路径的唯一数据入口。
  * 替代各路径直接调 DAO 的模式，去重/合并逻辑集中管理。
  */
-class CodeRepository(private val dao: CodeHistoryDao) {
+class CodeRepository(
+    private val dao: CodeHistoryDao,
+    private val onDataChanged: () -> Unit = {}
+) {
 
     suspend fun save(history: CodeHistory): CodeHistoryDao.SaveResult =
-        dao.saveOrUpdate(history)
+        dao.saveOrUpdate(history).also { onDataChanged() }
 
     suspend fun findByCodeAndType(code: String, type: String): CodeHistory? =
         dao.findByCodeAndType(code, type)
 
-    suspend fun markDoneByCodeAndType(code: String, type: String, doneAt: Long) =
+    suspend fun markDoneByCodeAndType(code: String, type: String, doneAt: Long) {
         dao.markDoneByCodeAndType(code, type, doneAt)
+        onDataChanged()
+    }
 
     suspend fun getArchivedByAction(code: String, type: String, doneAt: Long): List<CodeHistory> =
         dao.getArchivedByAction(code, type, doneAt)
 
-    suspend fun restore(id: Long) = dao.restore(id)
+    suspend fun restore(id: Long) {
+        dao.restore(id)
+        onDataChanged()
+    }
 
     fun observeActive(): Flow<List<CodeHistory>> = dao.getActiveFlow()
+
+    suspend fun getActiveSnapshot(): List<CodeHistory> = dao.getActiveSnapshot()
 
     fun observeTrash(): Flow<List<CodeHistory>> = dao.getTrashFlow()
 
     suspend fun countDuplicateGroups(): Int = dao.countDuplicateGroups()
 
-    suspend fun updatePickupAddress(id: Long, address: String) =
+    suspend fun updatePickupAddress(id: Long, address: String) {
         dao.updatePickupAddress(id, address)
+        onDataChanged()
+    }
 
     suspend fun updateGeo(id: Long, verified: Boolean, confidence: Float, formatted: String) =
         dao.updateGeo(id, verified, confidence, formatted)
 
-    suspend fun updateCode(id: Long, code: String) = dao.updateCode(id, code)
+    suspend fun updateCode(id: Long, code: String) {
+        dao.updateCode(id, code)
+        onDataChanged()
+    }
 
-    suspend fun updateSource(id: Long, source: String) = dao.updateSource(id, source)
+    suspend fun updateSource(id: Long, source: String) {
+        dao.updateSource(id, source)
+        onDataChanged()
+    }
 
-    suspend fun updateCabinet(id: Long, cabinet: String) = dao.updateCabinet(id, cabinet)
+    suspend fun updateCabinet(id: Long, cabinet: String) {
+        dao.updateCabinet(id, cabinet)
+        onDataChanged()
+    }
 
     suspend fun cleanExpired(before: Long, onScreenshot: (String) -> Unit) {
         val paths = dao.getExpiredScreenshots(before).distinct()
@@ -78,12 +99,14 @@ class CodeRepository(private val dao: CodeHistoryDao) {
         val paths = dao.getScreenshotPathsByIds(ids)
         dao.deleteByIds(ids)
         paths.distinct().forEach { deleteScreenshotIfUnreferenced(it) }
+        onDataChanged()
     }
 
     suspend fun deleteById(id: Long) {
         val paths = dao.getScreenshotPathsByIds(listOf(id))
         dao.deleteById(id)
         paths.distinct().forEach { deleteScreenshotIfUnreferenced(it) }
+        onDataChanged()
     }
 
     /** 删文件不抛异常：图片缺失只影响详情页预览，不该让删除记录失败。 */
@@ -101,8 +124,10 @@ class CodeRepository(private val dao: CodeHistoryDao) {
 
     suspend fun getDuplicateEntries(): List<CodeHistory> = dao.getDuplicateEntries()
 
-    suspend fun markDone(id: Long, doneAt: Long = System.currentTimeMillis()) =
+    suspend fun markDone(id: Long, doneAt: Long = System.currentTimeMillis()) {
         dao.markDone(id, doneAt)
+        onDataChanged()
+    }
 
 
 }

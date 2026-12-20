@@ -66,6 +66,9 @@ import com.pickupcode.app.BuildConfig
 import com.pickupcode.app.R
 import com.pickupcode.app.learner.PatternLearner
 import com.pickupcode.app.preferences.AppPreferences
+import com.pickupcode.app.widget.PickupCompactWidgetProvider
+import com.pickupcode.app.widget.PickupListWidgetProvider
+import com.pickupcode.app.widget.PickupWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -269,6 +272,18 @@ private fun SettingsMainContent(
     var checking by remember { mutableStateOf(false) }
     var foundRelease by remember { mutableStateOf<com.pickupcode.app.util.UpdateChecker.ReleaseInfo?>(null) }
     var showDebug by remember { mutableStateOf(false) }
+    var showWidgetDialog by remember { mutableStateOf(false) }
+    var installedWidgetCount by remember { mutableIntStateOf(PickupWidgetUpdater.countInstalledWidgets(sc.ctx)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, sc.ctx) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                installedWidgetCount = PickupWidgetUpdater.countInstalledWidgets(sc.ctx)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val aiSummary = remember(sc.s.enableAI, sc.s.apiKey) {
         when {
@@ -338,6 +353,13 @@ private fun SettingsMainContent(
                 SettingsGroupHeader("设置")
                 SettingsListCard {
                     ThemePickerRow(sc)
+                    SettingsListDivider()
+                    SettingsNavRow(
+                        title = "桌面卡片",
+                        icon = R.drawable.ic_layout_grid,
+                        trailingText = if (installedWidgetCount > 0) "已添加 $installedWidgetCount 个" else "一键添加",
+                        onClick = { showWidgetDialog = true }
+                    )
                     SettingsListDivider()
                     SettingsNavRow(
                         title = "识别范围",
@@ -449,6 +471,33 @@ private fun SettingsMainContent(
         }
     }
 
+    if (showWidgetDialog) {
+        WidgetPinDialog(
+            onPinList = {
+                val ok = PickupWidgetUpdater.requestPinWidget(sc.ctx, PickupListWidgetProvider::class.java)
+                if (!ok) {
+                    Toast.makeText(
+                        sc.ctx,
+                        "当前桌面不支持一键添加，请长按桌面空白处 → 添加小组件 → 找到「码上闪记」",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                showWidgetDialog = false
+            },
+            onPinCompact = {
+                val ok = PickupWidgetUpdater.requestPinWidget(sc.ctx, PickupCompactWidgetProvider::class.java)
+                if (!ok) {
+                    Toast.makeText(
+                        sc.ctx,
+                        "当前桌面不支持一键添加，请长按桌面空白处 → 添加小组件 → 找到「码上闪记」",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                showWidgetDialog = false
+            },
+            onDismiss = { showWidgetDialog = false }
+        )
+    }
     if (showDebug) {
         RecognitionDebugDialog(onDismiss = { showDebug = false })
     }
@@ -1415,6 +1464,93 @@ private fun AmapHelpSection() {
                     Text("免费额度：每日 3000 次地理编码，个人使用完全够用", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun WidgetPinDialog(
+    onPinList: () -> Unit,
+    onPinCompact: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(22.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Text(
+                text = "添加桌面卡片",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "选择要固定到桌面的卡片样式，添加后数据与深浅色将自动同步。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                WidgetPinOptionCard(
+                    title = "待取码列表（4×2 可缩放）",
+                    description = "滚动查看全部待取码，支持一键已取、快捷身份码与手动录入",
+                    onClick = onPinList
+                )
+                WidgetPinOptionCard(
+                    title = "待取码摘要（2×2 紧凑）",
+                    description = "紧凑展示待取数量与最新取件码，小巧不占屏",
+                    onClick = onPinCompact
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("关闭")
+            }
+        }
+    )
+}
+
+@Composable
+private fun WidgetPinOptionCard(
+    title: String,
+    description: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                text = "添加",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
         }
     }
 }

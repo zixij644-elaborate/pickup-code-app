@@ -188,8 +188,13 @@ object AppPreferences {
     suspend fun setEnableCoupon(context: Context, value: Boolean) =
         write(context, KEY_ENABLE_COUPON, value)
 
-    suspend fun setDarkMode(context: Context, value: String) =
+    suspend fun getDarkMode(context: Context): String =
+        context.dataStore.data.first()[KEY_DARK_MODE] ?: "system"
+
+    suspend fun setDarkMode(context: Context, value: String) {
         write(context, KEY_DARK_MODE, value)
+        com.pickupcode.app.widget.PickupWidgetUpdater.requestUpdate(context)
+    }
 
     suspend fun setApiKey(context: Context, value: String) =
         writeEncrypted(context, KEY_API_KEY, value)

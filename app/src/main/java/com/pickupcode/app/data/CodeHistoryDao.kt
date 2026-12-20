@@ -9,6 +9,10 @@ interface CodeHistoryDao {
     @Query("SELECT * FROM code_history WHERE isActive = 1 AND id IN (SELECT MAX(id) FROM code_history WHERE isActive = 1 GROUP BY code, type) ORDER BY timestamp DESC")
     fun getActiveFlow(): Flow<List<CodeHistory>>
 
+    /** 活跃记录一次性快照（供桌面卡片与 RemoteViewsFactory 后台刷新使用，与 getActiveFlow 去重口径一致） */
+    @Query("SELECT * FROM code_history WHERE isActive = 1 AND id IN (SELECT MAX(id) FROM code_history WHERE isActive = 1 GROUP BY code, type) ORDER BY timestamp DESC")
+    suspend fun getActiveSnapshot(): List<CodeHistory>
+
     /** 回收站记录 */
     @Query("SELECT * FROM code_history WHERE isActive = 0 ORDER BY doneAt DESC")
     fun getTrashFlow(): Flow<List<CodeHistory>>
@@ -170,7 +174,11 @@ interface CodeHistoryDao {
 @Database(entities = [CodeHistory::class], version = 7, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun codeHistoryDao(): CodeHistoryDao
-    val repository: CodeRepository by lazy { CodeRepository(codeHistoryDao()) }
+    val repository: CodeRepository by lazy {
+        CodeRepository(codeHistoryDao()) {
+            appContext?.let { com.pickupcode.app.widget.PickupWidgetUpdater.requestUpdate(it) }
+        }
+    }
 
     companion object {
         /** 1 → 2：初始表结构调整（基础 code_history 表字段补全）。 */
@@ -255,10 +263,15 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
+        @Volatile
+        private var appContext: android.content.Context? = null
+
         fun getInstance(context: android.content.Context): AppDatabase {
+            val ctx = context.applicationContext
+            appContext = ctx
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: androidx.room.Room.databaseBuilder(
-                    context.applicationContext,
+                    ctx,
                     AppDatabase::class.java,
                     "pickup_code_db"
                 )
