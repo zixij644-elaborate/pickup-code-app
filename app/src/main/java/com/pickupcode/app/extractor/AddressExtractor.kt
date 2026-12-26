@@ -639,8 +639,7 @@ object AddressExtractor {
         if (code.isBlank()) return false
         val norm = OcrCorrections.apply(CodeExtractor.normalizeText(rawText))
         val re = Regex("(?<![\\dA-Za-z])${Regex.escape(code)}(?![\\dA-Za-z])", RegexOption.IGNORE_CASE)
-        if (re.containsMatchIn(norm)) return true
-        return norm.contains(code, ignoreCase = true)
+        return re.findAll(norm).any { !CodeExtractor.isPartialSegment(norm, it.range) }
     }
 
     /** 定位码所在行下标（先按词边界精确匹配，再退回归一化包含匹配）。 */
@@ -651,7 +650,7 @@ object AddressExtractor {
         val loose = mutableListOf<Int>()
         orderedLines.forEachIndexed { idx, tl ->
             val norm = OcrCorrections.apply(CodeExtractor.normalizeText(tl.text))
-            if (re.containsMatchIn(norm)) exact.add(idx)
+            if (re.findAll(norm).any { !CodeExtractor.isPartialSegment(norm, it.range) }) exact.add(idx)
             else if (norm.contains(code, ignoreCase = true)) loose.add(idx)
         }
         return if (exact.isNotEmpty()) exact else loose

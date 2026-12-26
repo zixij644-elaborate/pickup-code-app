@@ -34,7 +34,6 @@ import com.pickupcode.app.data.AppDatabase
 import com.pickupcode.app.data.CodeHistory
 import com.pickupcode.app.extractor.CodeExtractor
 import com.pickupcode.app.learner.CommonStationStore
-import com.pickupcode.app.learner.PatternLearner
 import com.pickupcode.app.service.CodeCompletion
 import com.pickupcode.app.preferences.AppPreferences
 import com.pickupcode.app.share.ShareReceiver
@@ -348,9 +347,7 @@ class MainActivity : ComponentActivity() {
                         when (field) {
                             EditField.CODE -> {
                                 val result = CodeCompletion.changeCode(this@MainActivity, db.repository, codeId, value)
-                                if (result == CodeCompletion.EditCodeResult.SAVED) {
-                                    PatternLearner.learnFromConfirmedCode(this@MainActivity, value.trim(), code.type)
-                                } else {
+                                if (result != CodeCompletion.EditCodeResult.SAVED) {
                                     val message = when (result) {
                                         CodeCompletion.EditCodeResult.INVALID -> "码值格式无效"
                                         CodeCompletion.EditCodeResult.DUPLICATE -> "该码值已有待取记录"

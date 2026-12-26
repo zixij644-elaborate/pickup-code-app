@@ -206,69 +206,6 @@ object PatternLearner {
     }
 
     // ---------------------------------------------------------------
-    // A3: 可学习排除词（用户标记"不是取件码"的片段 → 学习池，之后识别剔除）
-    // ---------------------------------------------------------------
-
-    private const val KEY_EXCLUDES = "learned_excludes"
-    private const val MAX_EXCLUDES = 100
-
-    /** 把用户标记"不是取件码"的码值/片段加入可学习排除列表。 */
-    @Synchronized
-    fun addExclude(context: Context, token: String) {
-        if (token.isBlank()) return
-        val excludes = getLearnedExcludes(context).toMutableSet()
-        excludes.add(token.trim().take(20))
-        // 保底保留刚加入的词：Set 为插入序，超限时应丢弃最旧的，而非 take 前 100 把新词丢掉
-        val kept = if (excludes.size > MAX_EXCLUDES) {
-            excludes.drop(excludes.size - MAX_EXCLUDES).toSet()
-        } else excludes
-        val arr = JSONArray()
-        for (e in kept) arr.put(e)
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY_EXCLUDES, arr.toString()).apply()
-        excludeCache = kept   // 立即刷新进程内缓存（与落盘保持一致）
-        excludeCacheAt = System.currentTimeMillis()
-        // 仅 Debug 打印：token 就是**码值**（隐私数据），release 包里不允许进 logcat
-        if (com.pickupcode.app.BuildConfig.DEBUG) {
-            Log.d(TAG, "新增排除词「$token」（当前共 ${kept.size} 条，上限 $MAX_EXCLUDES）")
-        }
-    }
-
-    /** 当前可学习的排除片段。 */
-    fun getLearnedExcludes(context: Context): Set<String> {
-        val json = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_EXCLUDES, null)
-            ?: return emptySet()
-        return try {
-            val arr = JSONArray(json)
-            (0 until arr.length()).map { arr.getString(it) }.toSet()
-        } catch (_: Exception) { emptySet() }
-    }
-
-    // 进程内缓存，避免识别热循环里每次候选码都重复 read+parse JSON
-    @Volatile private var excludeCache: Set<String>? = null
-    @Volatile private var excludeCacheAt = 0L
-    private const val EXCLUDE_CACHE_MS = 2000L
-
-    private fun cachedLearnedExcludes(context: Context): Set<String> {
-        val now = System.currentTimeMillis()
-        val cached = excludeCache
-        if (cached != null && now - excludeCacheAt < EXCLUDE_CACHE_MS) return cached
-        val fresh = getLearnedExcludes(context)
-        excludeCache = fresh
-        excludeCacheAt = now
-        return fresh
-    }
-
-    /** 判断某码值是否命中已学习的排除项（供 CodeExtractor 识别时剔除）。
-     * 用完整值匹配而非 contains 子串：排除 "42" 不应误杀 "9421"/"421" 这类合法码。 */
-    fun isLearnedExcluded(code: String, context: Context?): Boolean {
-        if (context == null) return false
-        val excludes = cachedLearnedExcludes(context)
-        if (excludes.isEmpty()) return false
-        return excludes.any { ex -> code.equals(ex, ignoreCase = true) }
-    }
-
-    // ---------------------------------------------------------------
     // Tokenize: string -> character-class pattern
     // ---------------------------------------------------------------
 
@@ -1180,8 +1117,7 @@ object PatternLearner {
     /**
      * 一键还原默认：丢掉**本页能改的一切** —— 内置正则的停用/改写 + 全部自定义规则（自动学习与手动添加）。
      *
-     * 有意**不碰**：已学习排除词（learned_excludes）、预存地址、常用取件点、识别统计。
-     * 那些不是这个页面能编辑的东西，把它们一起清掉会超出用户点这个按钮时的预期。
+     * 保留预存地址、常用取件点和识别统计。
      * 返回 (清掉的自定义规则数, 清掉的内置覆盖数) 供 UI 提示。
      */
     @Synchronized

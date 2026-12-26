@@ -20,6 +20,18 @@ class MultiCodeAddressTest {
         OCREngine.TextLine(text = text, boundingBox = box(x, y, w, h), confidence = 0.9f)
 
     @Test
+    fun overlappingCodesUseTheirOwnCards() {
+        val lines = listOf(
+            line("北门菜鸟驿站", 200), line("取件码 55-5-5004", 232),
+            line("南门兔喜驿站", 600), line("取件码 5-5004", 632)
+        )
+        val codes = listOf("55-5-5004", "5-5004")
+        val shortCard = AddressExtractor.cardLinesForCode(lines, "5-5004", codes)
+        assertTrue(shortCard.any { it.text == "南门兔喜驿站" })
+        assertTrue(shortCard.none { it.text == "北门菜鸟驿站" })
+    }
+
+    @Test
     @DisplayName("版式B：每单独立带头（4卡同屏含跨行尾号凭证），邻卡更长地址不抢占本卡")
     fun patternB_fourCardsWithSplitTrackingCredential() {
         val lines = listOf(

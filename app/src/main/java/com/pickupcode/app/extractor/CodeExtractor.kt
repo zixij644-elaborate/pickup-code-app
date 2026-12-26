@@ -10,6 +10,7 @@ import com.pickupcode.app.ocr.OCREngine
 import com.pickupcode.app.extractor.BrandResolver.sourceFromLine
 import com.pickupcode.app.extractor.BrandResolver.FOOD_BRAND_KEYWORDS
 import com.pickupcode.app.extractor.CodeValidator.isExcluded
+import com.pickupcode.app.extractor.CodeValidator.isValidPickupCode
 import com.pickupcode.app.extractor.CodeValidator.classifyFormat
 import com.pickupcode.app.extractor.CodeValidator.THREE_SEGMENT_PARCEL
 import com.pickupcode.app.extractor.CodeValidator.FOUR_SEGMENT_PARCEL
@@ -25,22 +26,23 @@ object CodeExtractor {
 
     // 边界统一用 (?<![\dA-Za-z])/(?![\dA-Za-z]) 而非 \b：Android(ICU) 的 \b 把中文当词字符，
     // 码值紧贴中文（如 "306284复制"）时 \b 失效漏抓；桌面 JVM 测不出来（ASCII \b），真机必现。    // B6-2-7041: letter prefix + 3 dash-separated segments, e.g. locker codes (A/B/C prefix)
-    private val LETTER_THREE_SEG_PARCEL = Regex("(?<![\\dA-Za-z])([A-Za-z]\\d{1,2})-(\\d{1,2})-(\\d{3,6})(?![\\dA-Za-z])", RegexOption.IGNORE_CASE)
+    private val LETTER_THREE_SEG_PARCEL = Regex("(?<![\\dA-Za-z])([A-Za-z]\\d{1,2})-(\\d+)-(\\d+)(?![\\dA-Za-z])", RegexOption.IGNORE_CASE)
     private val LETTER_DASH_THREE_PARCEL = Regex("(?<![\\dA-Za-z])([A-Za-z])-(\\d{3,4})(?![\\dA-Za-z])", RegexOption.IGNORE_CASE)
     // 字母+数字（餐饮取餐码）：**不允许内部空格**。2026-09-16 真实语料回归（58 张真机截图）发现：
     // 美团券页把「¥10.8 ¥16」OCR 成「H 10.8 *6」，旧的 \s* 写法把 "H 10"（码值里还带空格）当取餐码入库。
     private val LETTER_NUMBER_FOOD = Regex("(?<![\\dA-Za-z])([A-Z]-?\\d{2,4})(?![\\dA-Za-z])", RegexOption.IGNORE_CASE)
     private val PURE_NUMBER_FOOD = Regex("(?<![\\dA-Za-z-])(\\d{2,5})(?![\\dA-Za-z])")
-    private val PREFIXED_CODE = Regex("(取[餐件货单]码|取餐号|取单号|排号|提取码)[:：]?\\s*(?:为|是)?\\s*([A-Za-z0-9\\-]{2,12})")
+    // 先捕获整个码值再校验，避免长码被截成恰好符合长度限制的前缀。
+    private val PREFIXED_CODE = Regex("(取[餐件货单]码|取餐号|取单号|排号|提取码)[:：]?\\s*(?:为|是)?\\s*([A-Za-z0-9-]+)")
     // 券号（团购券/到店券的数字券码）：OCR 常按字符间隙拆出空格（券号1246 1046 4170 008），
-    // 贪婪捕获整段后去空格/间隔点还原完整码；PREFIXED/PING 不再管券号（12 位上限且类型错）。
+    // 贪婪捕获整段后去空格/间隔点还原完整码。
     private val COUPON_NUMBER = Regex("券号[:：]?\\s*([\\d][\\d\\s·.]{3,28}[\\d])")
     // 菜鸟/驿站类通知标准句式：凭3-7-4162到...取（件）；容忍 OCR 在码值与方位词间插入空格
-    private val PING_CODE = Regex("(?:凭|好评码|提取码)[:：]?\\s*([A-Za-z0-9\\-]{2,12}?)\\s*(?=(?:到|至|去|领|取|在|格|号柜|菜鸟|驿站|快递柜))", RegexOption.IGNORE_CASE)
+    private val PING_CODE = Regex("(?:凭|好评码|提取码)[:：]?\\s*([A-Za-z0-9-]+)\\s*(?=(?:到|至|去|领|取|在|格|号柜|菜鸟|驿站|快递柜))", RegexOption.IGNORE_CASE)
 
     // 跨行前缀：上一行是取件码/凭条等词 + 下一行开头是码（后接地址/通知等）；去掉行尾$锚点，
     // 否则"412908 到长兴路..."这类码后跟真实地址的会被漏抓（需保留开头强锚定 + 后不能紧邻数字/破折号）
-    private val NEXT_LINE_CODE = Regex("^\\s*([A-Za-z0-9\\-]{2,12})\\s*(?![-\\d])")
+    private val NEXT_LINE_CODE = Regex("^\\s*([A-Za-z0-9-]+)")
     private val CODE_KEYWORD_NEAR = Regex("(取[件餐货]码|取餐号|驿站|快递柜|自提柜|取件点)")
     /**
      * 「标签在上一行、码值在下一行」用的**整行标签**（`^..$` 锚定，标签行自身不含码值才算）。
@@ -49,7 +51,7 @@ object CodeExtractor {
      */
     private val LABEL_FOR_CODE = Regex("^(取[餐件货单][码号]|取餐号|取单号|提取码|凭条号)$")
     /** 整行就是一个码值（跨行标签规则的取值约束，避免从句子里抠片段）。 */
-    private val WHOLE_LINE_CODE = Regex("^([A-Za-z0-9][A-Za-z0-9\\-]{1,11})$")
+    private val WHOLE_LINE_CODE = Regex("^([A-Za-z0-9][A-Za-z0-9-]+)$")
     private const val LABEL_GAP_LINES = 3
     private const val LABEL_GAP_MIN_PX = 48
     /**
@@ -62,6 +64,7 @@ object CodeExtractor {
     private val ORDER_SHORT_SQL = Regex("(?<![\\dA-Za-z])\\d{2,4}-\\d{3,4}-\\d{4,}(?![\\dA-Za-z])")
     // 热循环正则预编译：避免每行/每次调用重复编译 Regex（原在 normalizeText 与逐行前缀匹配内 new）
     private val WHITESPACE_REGEX = Regex("\\s+")
+    private val SEGMENT_SEPARATOR = Regex("(?<=[A-Za-z0-9])\\s*-\\s*(?=[A-Za-z0-9])")
     private val JOINED_PREFIX_CODE = Regex("^[餐件货单]码[A-Za-z0-9].*")
     // OCR 把段间分隔符"-"读成中文"一"（如 取件码:3一1-1099）——仅当"一"夹在数字之间时还原为"-"
     private val DASH_LIKE_OCR_REGEX = Regex("(?<=\\d)一(?=\\d)")
@@ -130,12 +133,6 @@ object CodeExtractor {
     // OCR 有时会把数字/符号读成全角（如 ０１２３、：、，），导致正则匹配失败。
     // ---------------------------------------------------------------
 
-    /** 全角数字 → 半角映射 */
-    private val FULLWIDTH_DIGITS = mapOf(
-        '０' to '0', '１' to '1', '２' to '2', '３' to '3', '４' to '4',
-        '５' to '5', '６' to '6', '７' to '7', '８' to '8', '９' to '9'
-    )
-
     /**
      * 归一化 OCR 文本：全角转半角 + 压缩空白（参考同类产品的文本归一化实现 normalizeText）。
      * 逐字符遍历，把全角数字/符号/空格转为半角等价物，然后把制表符/换行转空格，
@@ -156,20 +153,18 @@ object CodeExtractor {
                 '　' -> sb.append(' ')          // 全角空格
                 '【' -> sb.append('[')          // 【
                 '】' -> sb.append(']')          // 】
-                '－' -> sb.append('-')          // 全角减号 －
+                '－', '−', '‐', '‑' -> sb.append('-')
                 '、' -> sb.append(',')          // 、
                 '。' -> sb.append('.')          // 。
                 '．' -> sb.append('.')          // 全角句号 ．
-                else -> {
-                    val d = FULLWIDTH_DIGITS[ch]
-                    if (d != null) sb.append(d) else sb.append(ch)
-                }
+                in '０'..'９', in 'Ａ'..'Ｚ', in 'ａ'..'ｚ' -> sb.append(ch - ('０' - '0'))
+                else -> sb.append(ch)
             }
         }
         // OCR 把段间分隔符"-"读成中文"一"（如 取件码:3一1-1099）：仅当"一"夹在数字之间时还原为"-"
         val built = DASH_LIKE_OCR_REGEX.replace(sb.toString(), "-")
-        // 压缩连续空白为单个空格，去首尾
-        return built.replace(WHITESPACE_REGEX, " ").trim()
+        val compact = built.replace(WHITESPACE_REGEX, " ").trim()
+        return if ('-' in compact && ' ' in compact) compact.replace(SEGMENT_SEPARATOR, "-") else compact
     }
 
     // ---------------------------------------------------------------
@@ -220,10 +215,10 @@ object CodeExtractor {
             CodeType.pickup_parcel, SCORE_THREE_SEG, strong = true),
         BuiltinRule("LETTER_DASH_THREE_PARCEL", "字母+三位数字（A-123）", LETTER_DASH_THREE_PARCEL,
             CodeType.pickup_parcel, SCORE_LETTER_DASH_THREE, strong = true),
-        // 兔喜式单段码（7-2914）：低分不 strong——同屏有更强段式码时被 top×0.75 过滤
+        // 同屏独立出现的短码也要保留；长码内部的片段在匹配位置上排除。
         BuiltinRule("DIGIT_DASH_PARCEL", "单段式取件码（7-2914）", DIGIT_DASH_PARCEL,
-            CodeType.pickup_parcel, SCORE_LONG_NUM_PARCEL),
-        BuiltinRule("LONG_NUMBER_PARCEL", "长数字（6-8位）", LONG_NUMBER_PARCEL,
+            CodeType.pickup_parcel, SCORE_LONG_NUM_PARCEL, strong = true),
+        BuiltinRule("LONG_NUMBER_PARCEL", "长数字（6 位及以上）", LONG_NUMBER_PARCEL,
             CodeType.pickup_parcel, SCORE_LONG_NUM_PARCEL, SCORE_CTX_BONUS),
         BuiltinRule("LETTER_NUMBER_FOOD", "取餐码（字母+数字）", LETTER_NUMBER_FOOD,
             CodeType.pickup_food, SCORE_LETTER_NUM_FOOD, SCORE_CTX_BONUS, sizeBonus = true, requireLocalCtx = true),
@@ -335,11 +330,11 @@ object CodeExtractor {
         for (i in lines.indices) {
             val line = lines[i]
             // 单行匹配
-            prefixedCode.find(line.text)?.let { m ->
+            for (m in prefixedCode.findAll(line.text)) {
                 // OCR 常把前缀与码值间的连字符读进码值（取件码-12345 → "-12345"），trim 掉首尾 '-' 再校验
                 val code = m.groupValues[2].trim('-')
-                if (hasAdjacentNoise(line.text, m)) return@let
-                if (isValidStrongContextCode(code)) {
+                if (hasAdjacentNoise(line.text, m)) continue
+                if (isValidPickupCode(code)) {
                     val p = m.groupValues[1]
                     candidates.add(Candidate(code,
                         if (p.contains("餐") || p.contains("单")) CodeType.pickup_food else CodeType.pickup_parcel,
@@ -354,7 +349,7 @@ object CodeExtractor {
                     val joined = prev.takeLast(1) + line.text.trim()
                     prefixedCode.find(joined)?.let { m ->
                         val code = m.groupValues[2].trim('-')
-                        if (isValidStrongContextCode(code)) {
+                        if (isValidPickupCode(code)) {
                             val p = m.groupValues[1]
                             candidates.add(Candidate(code,
                                 if (p.contains("餐") || p.contains("单")) CodeType.pickup_food else CodeType.pickup_parcel,
@@ -378,7 +373,7 @@ object CodeExtractor {
                 // Match pure numbers or letter-dash-number codes on the next line
                 val nextMatch = nextLineCode.find(nextLine)
                 if (nextMatch != null && !hasAdjacentNoise(nextLine, nextMatch) &&
-                    isValidStrongContextCode(nextMatch.groupValues[1].trim('-'), context)) {
+                    isValidPickupCode(nextMatch.groupValues[1].trim('-'))) {
                     val code = nextMatch.groupValues[1].trim('-')
                     val isFood = matchedKw in foodPrefixKw
                     candidates.add(Candidate(code,
@@ -399,7 +394,7 @@ object CodeExtractor {
             } else {
                 continue
             }
-            if (!isValidStrongContextCode(code)) continue
+            if (!isValidPickupCode(code)) continue
             candidates.add(Candidate(
                 code,
                 CodeType.pickup_parcel,
@@ -415,7 +410,7 @@ object CodeExtractor {
         for ((i, labelLine) in lines.withIndex()) {
             val labelMatch = labelForCode.find(labelLine.text.trim()) ?: continue
             val token = nearestWholeLineCodeBelow(lines, i) ?: continue
-            if (!isValidStrongContextCode(token)) continue
+            if (!isValidPickupCode(token)) continue
             val isFood = labelMatch.value.contains("餐") || labelMatch.value.contains("单")
             candidates.add(Candidate(
                 token,
@@ -435,27 +430,12 @@ object CodeExtractor {
         for (line in lines) {
             pingCode.findAll(line.text).forEach matchLoop@{ m ->
                 val code = m.groupValues[1].trim('-')
-                if (hasAdjacentNoise(line.text, m) || !isValidStrongContextCode(code) || code.length < 2) return@matchLoop
+                if (hasAdjacentNoise(line.text, m) || !isValidPickupCode(code)) return@matchLoop
                 var s = SCORE_PREFIXED - PING_BASE_PENALTY
                 if (PARCEL_KEYWORDS.any { line.text.contains(it) }) s += PING_PARCEL_BONUS
                 if (THREE_SEGMENT_PARCEL.matches(code) || FOUR_SEGMENT_PARCEL.matches(code)) s += PING_MULTISEG_BONUS
                 candidates.add(Candidate(code, CodeType.pickup_parcel, s,
                     sourceFromLine(line, "凭条号", lines, allText), strong = true))
-            }
-        }
-
-        // 券号提取（团购券/到店券）：一次捕获整段跨空格长数字后去空格/间隔点还原完整码。
-        // 不走 isValidStrongContextCode/isExcluded（其格式白名单最长 8 位数字、14 位上限，
-        // 15 位团购券号必被拒）；用 内容噪声检查 + 6..20 位纯数字 独立校验。
-        // 类型固定 coupon：受"券码识别"开关控制，无到期提醒，与二维码券码同通道。
-        for (line in lines) {
-            couponNumber.findAll(line.text).forEach { m ->
-                val digits = m.groupValues[1].replace(Regex("[\\s·.]"), "")
-                if (digits.length in 6..20 && digits.all { it.isDigit() } &&
-                    !CodeValidator.isContentNoise(digits)) {
-                    candidates.add(Candidate(digits, CodeType.coupon, SCORE_PREFIXED,
-                        sourceFromLine(line, "券号", lines, allText), strong = true))
-                }
             }
         }
 
@@ -509,18 +489,25 @@ object CodeExtractor {
         val learnedHits = mutableMapOf<String, String>()
 
         for ((lineIdx, line) in lines.withIndex()) {
+            // 券号可能被空格拆成多个数字串。只跳过此处的分段，保留同屏其他位置的独立码。
+            val couponRanges = mutableListOf<IntRange>()
+            for (match in couponNumber.findAll(line.text)) {
+                val digits = match.groupValues[1].filter { it.isDigit() }
+                if (digits.length !in 6..20) continue
+                couponRanges.add(match.range)
+                candidates.add(Candidate(digits, CodeType.coupon, SCORE_PREFIXED,
+                    sourceFromLine(line, "券号", lines, allText), strong = true))
+            }
             val pos = posBonus(line, screenHeight)
             val size = sizeBonus(line, avgFontHeight)
             for (rule in rules) {
                 rule.regex.findAll(line.text).forEach matchLoop@{ m ->
+                    if (couponRanges.any { m.range.first in it }) return@matchLoop
+                    if (isPartialSegment(line.text, m.range)) return@matchLoop
                     if (hasAdjacentNoise(line.text, m)) return@matchLoop
-                    if (isExcluded(m.value, context, allowCustomFormat = rule.isLearned)) {
-                        // 诊断：被自学习排除词命中时单独提示（普通排除原因不逐条打，避免刷屏）
-                        if (context != null && PatternLearner.isLearnedExcluded(m.value, context)) {
-                            android.util.Log.d("LearnedDiag", "候选 ${m.value} 被自学习排除词命中剔除（规则 ${rule.regex.pattern}）")
-                        }
-                        return@matchLoop
-                    }
+                    // 长运单号常为纯数字；带取件标签的码值已在前缀规则中单独处理。
+                    if (m.value.length >= 10 && m.value.all { it.isDigit() }) return@matchLoop
+                    if (isExcluded(m.value, allowCustomFormat = rule.isLearned)) return@matchLoop
                     // 诊断：已学规则命中（仅 Debug 构建）
                     if (rule.isLearned && com.pickupcode.app.BuildConfig.DEBUG) {
                         android.util.Log.d("LearnedDiag", "已学规则命中候选 ${m.value}（${rule.regex.pattern}）")
@@ -615,15 +602,11 @@ object CodeExtractor {
         }
         val seen = mutableSetOf<String>()
         val results = mutableListOf<ExtractedCode>()
-        // 先按分数/强上下文门槛过滤，再做子串消除：避免低分长数字噪声（如 912345）反向淘汰高分强取餐码（如 123）。
+        // 已按分数排序，同一码值只保留最高分结果。独立出现的不同码值允许相互包含。
         val top = candidates.maxOfOrNull { it.score } ?: 0f
-        val passed = candidates.filter { it.strong || it.score >= top * STRONG_PASS_RATIO }
-        // 子串消除（真机日志对照分析新增）：OCR 截断/规则重叠会产生"长码的子串"（如 3-6-403 是 3-6-4035 的子串、
-        // 3-7-4162 的子串 7-4162），只保留最长者，避免短残码入库
-        val byLen = passed.sortedByDescending { it.code.length }
-        val keptCands = byLen.filter { c -> byLen.none { o -> o !== c && c.code in o.code && o.code.length > c.code.length } }
-        for (c in keptCands.sortedByDescending { it.score }) {
-            if (c.code in seen) continue; seen.add(c.code)
+        for (c in candidates) {
+            if (!c.strong && c.score < top * STRONG_PASS_RATIO) continue
+            if (!seen.add(c.code)) continue
             results.add(ExtractedCode(c.code, c.type, c.source, (c.score / SCORE_PREFIXED).coerceIn(0f, 1f)))
         }
         // B3: 仅对真正进入结果的码刷新对应已学规则的 lastUsedAt（幽灵匹配不再续命）
@@ -667,22 +650,16 @@ object CodeExtractor {
     }
 
     private data class Candidate(val code: String, val type: CodeType, val score: Float, val source: String, val strong: Boolean = false)
-    /**
-     * 带强前缀上下文（取件码/取餐码/凭条号等）的码值校验。
-     * 标准白名单把纯数字收紧到 4-5 位以上（防裸数字 42/123 噪声），但带"取餐码为123"这类
-     * 强前缀时 2-3 位纯数字是真实取餐码（蜜雪/瑞幸常见，README 已声明 123 覆盖）——
-     * 此处放行 2-3 位纯数字，但仍过内容噪声检查（全 0 全 1/递增/连号等一律拒绝）。
-     */
-    private fun isValidStrongContextCode(code: String, context: Context? = null): Boolean {
-        val c = code.trim()
-        if (c.isBlank() || c.length > 12) return false
-        // OCR 常在码尾粘入字母（如 3-1-403x 应为 3-1-4035）：合法格式全部以数字结尾，尾部字母一律拒绝
-        if (c.last().isLetter()) return false
-        return if (c.all { it.isDigit() } && c.length in 2..3) {
-            !CodeValidator.isContentNoise(c) && !PatternLearner.isLearnedExcluded(c, context)
-        } else {
-            !isExcluded(c, context)
+    /** 例如 55-5-5004 内的 5-5004 即使匹配了短码规则，也只是这一处长码的一部分。 */
+    internal fun isPartialSegment(text: String, range: IntRange): Boolean {
+        fun isCodeChar(index: Int): Boolean = when (text.getOrNull(index) ?: ' ') {
+            in '0'..'9', in 'a'..'z', in 'A'..'Z' -> true
+            else -> false
         }
+        val before = range.first - 1
+        val after = range.last + 1
+        return (text.getOrNull(before) == '-' && isCodeChar(before - 1)) ||
+            (text.getOrNull(after) == '-' && isCodeChar(after + 1))
     }
 
     /**
@@ -790,7 +767,7 @@ object CodeExtractor {
      * - 国标号：`GB/T19777`（山西老陈醋标准号）
      * - 座机区号前缀：`0394-6728150`（6-8 位纯数字且前邻 3-4 位区号）
      */
-    private val NOISE_PREFIX_BEFORE = Regex("(?:验证码|动态码|校验码|交易时间|下单时间|时间)\\s*[:：]?\\s*(?:为|是)?\\s*(?:[A-Za-z0-9]{1,3}-)?$")
+    private val NOISE_PREFIX_BEFORE = Regex("(?:验证码|动态码|校验码|交易时间|下单时间|时间|订单号|运单号|快递单号|[¥￥])\\s*[:：]?\\s*(?:为|是)?\\s*(?:[A-Za-z0-9]{1,3}-)?$")
     private val SMS_GATEWAY_SHORTCODE = Regex("^106\\d{5,10}$")
 
     private fun hasAdjacentNoise(line: String, match: MatchResult): Boolean {
@@ -798,6 +775,9 @@ object CodeExtractor {
         val after = line.getOrNull(match.range.last + 1)
         if (after == '%' || after == '*') return true
         if (after == ':' && code.length <= 8) return true
+        // 价格 10.80 的整数和小数部分都可能单独命中短码规则。
+        if (after == '.' && line.getOrNull(match.range.last + 2)?.isDigit() == true) return true
+        if (line.getOrNull(match.range.first - 1) == '.' && line.getOrNull(match.range.first - 2)?.isDigit() == true) return true
         val before = line.substring(0, match.range.first)
         if (NOISE_PREFIX_BEFORE.containsMatchIn(before)) return true
         if (SMS_GATEWAY_SHORTCODE.matches(code)) return true

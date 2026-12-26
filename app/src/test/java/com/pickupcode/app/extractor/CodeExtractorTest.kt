@@ -91,6 +91,21 @@ class CodeExtractorTest {
     }
 
     @Test
+    @DisplayName("跨段重复数字的取件码应完整提取")
+    fun extract_repeatedDigitsAcrossSegments() {
+        val results = CodeExtractor.extract(listOf(line("取件码 55-5-5004")))
+        assertEquals(listOf("55-5-5004"), results.map { it.code })
+    }
+
+    @Test
+    @DisplayName("独立取餐短码与同屏价格的小数部分分开判断")
+    fun extract_shortFoodCodeAndPrice() {
+        val lines = listOf(line("取餐码 10"), line("瑞幸咖啡 22.80 元"))
+        val results = CodeExtractor.extract(lines)
+        assertEquals(listOf("10"), results.map { it.code })
+    }
+
+    @Test
     @DisplayName("三段式码的子串不会被兔喜规则误抓（3-7-4162 不应同时产出 7-4162）")
     fun extract_noSubstringDup() {
         val r = CodeExtractor.extract(listOf(line("【菜鸟驿站】您的取件码 3-7-4162 已到")))
@@ -210,17 +225,52 @@ class CodeExtractorTest {
     }
 
     @Test
-    @DisplayName("OCR 码尾粘字母（3-1-403x）拒绝")
-    fun extract_rejects_trailing_letter() {
-        val r = CodeExtractor.extract(listOf(line("取件码3-1-403x")))
-        assertTrue(r.none { it.code == "3-1-403x" }, "残码 3-1-403x 不应被提取，实际: ${r.map { it.code }}")
+    @DisplayName("取件码标签后保留完整码值，不因数字重复、分段或末尾字母误删")
+    fun extract_completeLabeledCodes() {
+        for (code in listOf(
+            "86-15-5004", "8-6-500402", "08-05-4162", "1-234", "0000", "1111", "1-1-1111",
+            "1234", "6789", "12", "123", "123456789", "12-345-6789", "3-7-42", "XXX12", "AB12C", "3-1-403x"
+        )) {
+            val results = CodeExtractor.extract(listOf(line("取件码 $code")))
+            assertEquals(listOf(code), results.map { it.code }, code)
+            assertEquals(CodeExtractor.CodeType.pickup_parcel, results.single().type, code)
+        }
+        val food = CodeExtractor.extract(listOf(line("取餐码 X12")))
+        assertEquals("X12", food.single().code)
+        assertEquals(CodeExtractor.CodeType.pickup_food, food.single().type)
     }
 
     @Test
-    @DisplayName("OCR 截断残码是长码子串时只保留长码（3-6-403 与 3-6-4035 同屏）")
-    fun extract_substring_dedup() {
-        val r = CodeExtractor.extract(listOf(line("取件码3-6-4035"), line("取件码3-6-403")))
-        assertEquals(listOf("3-6-4035"), r.map { it.code }, "应只保留完整码 3-6-4035")
+    @DisplayName("横线两侧的空格和全角符号不会截断码值")
+    fun extract_spacedSegments() {
+        for (text in listOf("取件码 55 - 5 - 5004", "取件码 ５５－５－５００４", "凭55 - 5 - 5004取件")) {
+            assertEquals(listOf("55-5-5004"), CodeExtractor.extract(listOf(line(text))).map { it.code }, text)
+        }
+    }
+
+    @Test
+    @DisplayName("同屏独立出现的长短码分别保留，同一码只返回一次")
+    fun extract_independentOverlappingCodes() {
+        val lines = listOf(line("取件码 55-5-5004"), line("取件码 5-5004"), line("取件码 5-5004"))
+        assertEquals(listOf("55-5-5004", "5-5004"), CodeExtractor.extract(lines).map { it.code })
+        val sameLine = listOf(line("取件码3-6-4035，取件码3-6-403"))
+        assertEquals(listOf("3-6-4035", "3-6-403"), CodeExtractor.extract(sameLine).map { it.code })
+    }
+
+    @Test
+    fun explicitOrderNumberIsNotAnIndependentPickupCode() {
+        val lines = listOf(line("订单号 12-345-6789，取件码 55-5-5004"))
+        assertEquals(listOf("55-5-5004"), CodeExtractor.extract(lines).map { it.code })
+        val standalone = listOf(line("快递柜-55-5-5004-已送达"))
+        assertEquals(listOf("55-5-5004"), CodeExtractor.extract(standalone).map { it.code })
+    }
+
+    @Test
+    @DisplayName("超长码值不能截取前缀或某几段作为取件码")
+    fun extract_noPartialMatches() {
+        val code = "123456789012345-5-5004"
+        assertTrue(CodeExtractor.extract(listOf(line("取件码 $code"))).isEmpty())
+        assertTrue(CodeExtractor.extract(listOf(line("取件码"), line(code))).isEmpty())
     }
 
     @Test
@@ -256,10 +306,18 @@ class CodeExtractorTest {
     }
 
     @Test
-    @DisplayName("券号噪声（全0/4连重复）不提取")
-    fun extract_coupon_number_noise() {
+    @DisplayName("带标签的全零券号也完整提取")
+    fun extract_coupon_number_zeros() {
         val r = CodeExtractor.extract(listOf(line("券号 000000 到店使用")))
-        assertTrue(r.isEmpty(), "全0券号应被内容噪声检查拒绝: ${r.map { it.code }}")
+        assertEquals("000000", r.single().code)
+        assertEquals(CodeExtractor.CodeType.coupon, r.single().type)
+    }
+
+    @Test
+    @DisplayName("带空格的券号仅在其对应位置屏蔽分段匹配")
+    fun extract_couponAndIndependentCode() {
+        val r = CodeExtractor.extract(listOf(line("券号 123456 789012"), line("取件码 123456")))
+        assertEquals(setOf("123456789012", "123456"), r.map { it.code }.toSet())
     }
 
     // ── 局部验证码/快递混合文案校验 ──

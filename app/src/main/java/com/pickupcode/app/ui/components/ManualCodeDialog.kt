@@ -142,15 +142,14 @@ fun ManualCodeDialog(
             }
         },
         confirmButton = {
-            // 格式白名单：与 AI 路径对齐——取餐码允许 2-3 位纯数字（瑞幸/蜜雪），仍过内容噪声检查
-            val valid = code.trim().let { CodeValidator.isValidManualCode(it, codeType) }
+            val valid = CodeValidator.isValidManualCode(code, codeType)
             TextButton(
                 onClick = {
                     if (valid) {
                         val src = source.ifBlank {
                             if (codeType == "pickup_food") "手动录入·取餐" else "手动录入·取件"
                         }
-                        onConfirm(code.trim(), codeType, src, pickupAddress.trim())
+                        onConfirm(CodeValidator.normalizeCode(code), codeType, src, pickupAddress.trim())
                         onDismiss()
                     }
                 },

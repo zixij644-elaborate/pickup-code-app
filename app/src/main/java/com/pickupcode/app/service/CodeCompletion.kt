@@ -4,6 +4,7 @@ import android.content.Context
 import com.pickupcode.app.data.CodeRepository
 import com.pickupcode.app.extractor.CodeExtractor
 import com.pickupcode.app.extractor.CodeValidator
+import com.pickupcode.app.learner.PatternLearner
 import com.pickupcode.app.notification.CodeNotificationManager
 import com.pickupcode.app.preferences.AppPreferences
 
@@ -13,24 +14,24 @@ object CodeCompletion {
 
     suspend fun changeCode(context: Context, repo: CodeRepository, historyId: Long, input: String): EditCodeResult {
         val record = repo.getByIdSuspend(historyId) ?: return EditCodeResult.MISSING
-        val code = input.trim()
         val type = CodeExtractor.CodeType.entries.firstOrNull { it.name == record.type }
             ?: return EditCodeResult.INVALID
-        val valid = if (type == CodeExtractor.CodeType.coupon) CodeValidator.isValidCouponPayload(code)
-            else CodeValidator.isValidManualCode(code, record.type)
-        if (!valid) return EditCodeResult.INVALID
-        if (code == record.code) return EditCodeResult.SAVED
-        val collision = repo.findByCodeAndType(code, record.type)
-        if (collision != null && collision.id != historyId) return EditCodeResult.DUPLICATE
-        repo.updateCode(historyId, code)
-        CodeNotificationManager.cancelRemind(context, record.code, type)
-        CodeNotificationManager.dismissByCodeAndType(context, type, record.code)
-        if (record.isActive) {
-            if (record.expiryTime > System.currentTimeMillis() && AppPreferences.isExpiryRemindEnabled(context)) {
-                CodeNotificationManager.scheduleExpiryReminder(context, code, type, record.source, record.expiryTime)
+        if (!CodeValidator.isValidManualCode(input, record.type)) return EditCodeResult.INVALID
+        val code = if (type == CodeExtractor.CodeType.coupon) input.trim() else CodeValidator.normalizeCode(input)
+        if (code != record.code) {
+            val collision = repo.findByCodeAndType(code, record.type)
+            if (collision != null && collision.id != historyId) return EditCodeResult.DUPLICATE
+            repo.updateCode(historyId, code)
+            CodeNotificationManager.cancelRemind(context, record.code, type)
+            CodeNotificationManager.dismissByCodeAndType(context, type, record.code)
+            if (record.isActive) {
+                if (record.expiryTime > System.currentTimeMillis() && AppPreferences.isExpiryRemindEnabled(context)) {
+                    CodeNotificationManager.scheduleExpiryReminder(context, code, type, record.source, record.expiryTime)
+                }
+                CodeNotificationManager.show(context, code, type, record.source, historyId)
             }
-            CodeNotificationManager.show(context, code, type, record.source, historyId)
         }
+        PatternLearner.learnFromConfirmedCode(context, code, record.type)
         return EditCodeResult.SAVED
     }
 

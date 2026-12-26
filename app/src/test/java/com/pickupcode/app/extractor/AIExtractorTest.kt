@@ -115,13 +115,35 @@ class AIExtractorTest {
     }
 
     @Test
-    @DisplayName("解析 AI 返回：噪声码（全0/运单号/超长）被过滤")
+    @DisplayName("解析 AI 返回：过滤空值和完整运单号")
     fun parse_filters() {
-        val content = """[{"code":"0000","type":"pickup_parcel","source":"x"},
+        val content = """[{"code":null},{"code":""},
+            {"code":"运单号:79152640318774"},{"code":"订单号 12-345-6789"},
             {"code":"435316307300011","type":"pickup_parcel","source":"x"},
             {"code":"7-1234","type":"pickup_parcel","source":"兔喜","address":"长兴路店"}]"""
         val r = AIExtractor.parseResults(content)
         assertEquals(listOf("7-1234"), r.map { it.code })
+    }
+
+    @Test
+    @DisplayName("解析 AI 返回时完整保留短码、特殊分段和字母数字组合")
+    fun parse_preservesPickupCodes() {
+        val content = """
+            [
+              {"code":"取件码：５５ － ５ － ５００４"}, {"code":"5-5004"},
+              {"code":"86-15-5004"}, {"code":"08-05-4162"}, {"code":"12-345-6789"},
+              {"code":"0000"}, {"code":"1111"}, {"code":"1-234"}, {"code":"123"},
+              {"code":"123456789"}, {"code":"X12","type":"pickup_food"},
+              {"code":"AB12C"}, {"code":"XXX12"}
+            ]
+        """.trimIndent()
+        assertEquals(
+            listOf(
+                "55-5-5004", "5-5004", "86-15-5004", "08-05-4162", "12-345-6789",
+                "0000", "1111", "1-234", "123", "123456789", "X12", "AB12C", "XXX12"
+            ),
+            AIExtractor.parseResults(content).map { it.code }
+        )
     }
 
     @Test
@@ -144,7 +166,6 @@ class AIExtractorTest {
         assertEquals("6824", AIExtractor.normalizeCode("尾号:6824"))
         assertEquals("1-6-5020", AIExtractor.normalizeCode("取件码1-6-5020"))
         assertEquals("709106", AIExtractor.normalizeCode("709106"))
-        // 不剥离时整串会被 EXCLUDE_PATTERNS 的"尾号/运单号 + 数字"命中 → 误杀
         assertEquals(
             listOf("80747"),
             AIExtractor.parseResults("""[{"code":"运单号后五位 80747","type":"pickup_parcel","source":"中通快递"}]""")
@@ -156,7 +177,7 @@ class AIExtractorTest {
     @DisplayName("已有常规取件码时，核对用的运单尾号不进结果（靠提示词约束，此处锁定码值边界）")
     fun parse_filters_trackingSuffixWhenCodeExists() {
         // 场景：mmexport1785505903538 —— "凭1-6-5020到韩梅诊所对面菜鸟取运单尾号9077包裹"，
-        // 只有 1-6-5020 该出，9077 是核对信息；若模型多吐 9077，CodeValidator 不应额外放行来源不明的短尾号串。
+        // 这里的 9077 是核对信息，由提示词约束模型仅返回 1-6-5020。
         val content = """[{"code":"1-6-5020","type":"pickup_parcel","source":"圆通快递",
             "address":"韩梅诊所对面菜鸟","station":"韩梅诊所对面菜鸟","cabinet":""}]"""
         assertEquals(listOf("1-6-5020"), AIExtractor.parseResults(content).map { it.code })

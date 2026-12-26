@@ -47,8 +47,8 @@ android {
         //                  接入快递地址评分拼接、验证码过滤、历史单字纠错与带内存保护的选择性高清复扫
         // ⚠️ 打 tag 时必须让 tag 落在版本号 bump 的提交（或其之后）上 —— v1.0.9 出现过 tag 与产物错位；
         //    release.yml 现已加"APK versionName == tag"校验来拦截这类失误。
-        versionCode = 33
-        versionName = "1.1.7"
+        versionCode = 34
+        versionName = "1.1.8"
         manifestPlaceholders["appName"] = "码上闪记"
     }
 

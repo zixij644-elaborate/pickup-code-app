@@ -136,8 +136,9 @@ object AIExtractor {
 没有有效码值时只输出 []
 
 一、码值形态与语义判定
-- 取件码(pickup_parcel)：纯数字4-8位(041327)、两段(7-2914)、多段(1-5-9692、47-6-5015)、字母+数字/多段(A8-3-3315、B6-2-7041、D-12345、X1-3682、F-05062)。
+- 取件码(pickup_parcel)可以是纯数字、分段码或字母数字组合，例如 123、041327、123456789、7-2914、12-345-6789、A8-3-3315、D-12345、AB12C。
 - 取餐码(pickup_food)：餐饮取餐/取单号(123、229、A-356、B12、A0055、QTP07)。
+- 取件或取餐标签明确时，完整保留重复数字、连续数字、字母结尾和特殊分段的码值，例如 0000、1-234、X12、86-15-5004、08-05-4162。
 - 语义门槛：格式符合不代表是取件码。上下文必须存在"取件码/取货码/提货码/取单码/取餐码/取餐号/待取件/包裹待取/凭码/取货/请取餐/制作完成/叫号/驿站/快递柜/请出示"等履约语义（含标签在上一行、码值在下一行，或"取件码"被跨行拆开的排版）才提取。可容忍提示词或品牌的 OCR 错字（如"取件玛"→取件码、"免喜"→兔喜），但字迹模糊或存在歧义时不得猜测码值。
 - 运单尾号凭证：仅当通知里没有常规取件码，且明确要求"出示运单号/快递单号后X位取件"时（如"单号SF12345...请出示后四位6789取件"，含换行形式），只把尾号数字 6789 作为 pickup_parcel 输出（不带前缀字样，坚决不提取完整运单号）。若已有常规取件码，完整单号与尾号均不提取。
 
@@ -147,7 +148,7 @@ object AIExtractor {
 - 多段码整体性：多段取件码（如 47-6-5015）必须整体填入 code，禁止拆出某一段填入 cabinet。
 
 三、多码拆分与卡片隔离
-- 同卡多码：同一卡片/同一条通知含多个不同码值且共用同一取件点时，拆分为多条 JSON 输出，每条均完整填入该共用的 source、address、station；同一取件任务的重复码值只输出一次。
+- 同卡多码：同一卡片/同一条通知含多个不同码值且共用同一取件点时，拆分为多条 JSON 输出，每条均完整填入该共用的 source、address、station；同一取件任务的重复码值只输出一次。各自有标签的长码和短码即使部分重合也要分别保留。
 - 多卡隔离：一图或多段文本含多个卡片/气泡时，按视觉区域严格隔离，禁止跨卡片借用地址、品牌或柜号；归属无法确定时留空 ""。
 
 四、附属字段规则
@@ -254,45 +255,31 @@ object AIExtractor {
         return if (start >= 0 && end > start) cleaned.substring(start, end + 1) else cleaned
     }
 
-    /**
-     * 剥离模型偶尔带出的凭证前缀（"运单号后五位 80747"→"80747"、"尾号:6824"→"6824"）。
-     * 不加这层，带前缀的码值会被 CodeValidator.EXCLUDE_PATTERNS 里的
-     * "(?:尾号|运单号|单号|订单号)\s*[:：]?\s*\d+" 整串命中，导致"运单尾号即唯一取件凭证"的场景被误杀。
-     */
+    /** 剥离模型带出的凭证前缀，再按本地识别规则统一码值。 */
     internal fun normalizeCode(raw: String): String {
         var s = raw.trim()
         s = s.replace(Regex("^.*?后\\s*[0-9一二三四五六七八九]\\s*位\\s*[:：]?\\s*"), "")
         s = s.replace(
-            Regex("^(?:取件码|取餐码|取货码|提货码|取单码|运单号|运单|快递单号|单号|订单号|尾号)\\s*[:：]?\\s*"),
+            Regex("^(?:取件码|取餐码|取货码|提货码|取单码|尾号)\\s*[:：]?\\s*"),
             ""
         )
-        return s.trim()
+        return CodeValidator.normalizeCode(s)
     }
 
-    /** 解析模型返回的 JSON 数组为 [AIResult]（含格式白名单/噪声过滤，纯函数便于单测）。 */
+    /** 解析模型返回的 JSON 数组并校验码值。 */
     internal fun parseResults(content: String): List<AIResult> {
         val arr = JSONArray(extractJsonArray(content))
         val results = mutableListOf<AIResult>()
         for (i in 0 until arr.length()) {
             val r = arr.optJSONObject(i) ?: continue
-            val code = normalizeCode(r.optString("code", ""))
-            if (code.isBlank()) continue
+            val code = normalizeCode(r.optStringSafe("code", ""))
+            if (!CodeValidator.isValidPickupCode(code)) continue
             val typeStr = r.optStringSafe("type", "pickup_parcel")
             // type 解析加固：容忍模型返回 food/parcel/取餐 等变体，只有明确 food 才算取餐
             val type = when (typeStr.trim().lowercase()) {
                 "pickup_food", "food", "取餐" -> CodeExtractor.CodeType.pickup_food
                 else -> CodeExtractor.CodeType.pickup_parcel
             }
-            // 与正则"强前缀"路径对齐：AI 有完整上下文（模型看到"取餐码123"），
-            // 放行 2-3 位纯数字取餐码（蜜雪/瑞幸常见）；取件码短码与裸数字噪声仍拒绝。
-            val shortFood = type == CodeExtractor.CodeType.pickup_food &&
-                code.all { it.isDigit() } && code.length in 2..3
-            // 内容噪声（全0全1/递增/连号/手机号子串等）一律拦截
-            if (CodeValidator.isContentNoise(code)) continue
-            // 格式白名单（复用 CodeExtractor 规则单一来源）；短取餐码跳过格式白名单但已过内容检查
-            if (!shortFood && !CodeValidator.isValidPickupCode(code)) continue
-            // isExcluded：排除模式（手机号/金额/运单号等）+ 自学习排除词（短取餐码传 allowCustomFormat=true 避免被二次拦截）
-            if (CodeValidator.isExcluded(code, allowCustomFormat = shortFood)) continue
             results.add(
                 AIResult(
                     code = code,

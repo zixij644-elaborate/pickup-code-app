@@ -238,7 +238,7 @@ fun RulesScreen(onBack: () -> Unit) {
                         Spacer(Modifier.height(4.dp))
                         Text(
                             "把内置正则的停用/改写全部撤回出厂状态，并清空「我的规则」（含自动学习与手动添加）。" +
-                                "不会动预存地址、常用取件点、已学习的排除词和识别统计。",
+                                "预存地址、常用取件点和识别统计会保留。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
@@ -323,7 +323,7 @@ fun RulesScreen(onBack: () -> Unit) {
                 Text(
                     "将撤回 ${builtins.count { !it.enabled || it.overridden }} 项内置正则改动，" +
                         "并清空 ${myRules.size} 条自定义规则。\n\n" +
-                        "此操作不可撤销（预存地址、常用取件点、排除词不受影响）。"
+                        "此操作不可撤销。预存地址和常用取件点会保留。"
                 )
             },
             confirmButton = {

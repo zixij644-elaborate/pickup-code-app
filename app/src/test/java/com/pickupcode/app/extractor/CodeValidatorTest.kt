@@ -11,6 +11,9 @@ class CodeValidatorTest {
     fun valid_threeSegment() {
         assertTrue(CodeValidator.isValidPickupCode("3-7-4162"))
         assertTrue(CodeValidator.isValidPickupCode("99-12-123456"))
+        assertTrue(CodeValidator.isValidPickupCode("55-5-5004"))
+        assertTrue(CodeValidator.isValidManualCode("55-5-5004", "pickup_parcel"))
+        assertTrue(CodeValidator.isValidPickupCode("3-7-5555"))
     }
 
     @Test
@@ -52,41 +55,43 @@ class CodeValidatorTest {
     }
 
     @Test
-    @DisplayName("rejects bare 2-3 digit numbers (catch-all 收紧回归)")
-    fun invalid_bareShortDigits() {
-        assertFalse(CodeValidator.isValidPickupCode("12"))
-        assertFalse(CodeValidator.isValidPickupCode("42"))
-        assertFalse(CodeValidator.isValidPickupCode("123"))
+    @DisplayName("取件和取餐均接受短码、重复数字、连续数字及不同分段")
+    fun acceptsPickupCodes() {
+        val codes = listOf(
+            "12", "123", "000", "0000", "1111", "0-0-0000", "1-1-1111", "0123", "1234", "6789", "1-234",
+            "86-15-5004", "8-6-500402", "08-05-4162", "123456789", "12-345-6789", "3-7-42",
+            "X12", "XXX12", "AB12C", "3-1-403x"
+        )
+        for (code in codes) {
+            assertTrue(CodeValidator.isValidPickupCode(code), code)
+            assertTrue(CodeValidator.isValidManualCode(code, "pickup_parcel"), code)
+            assertTrue(CodeValidator.isValidManualCode(code, "pickup_food"), code)
+        }
     }
 
     @Test
-    @DisplayName("isContentNoise：短码内容噪声检查可复用（123 非噪声，000/1234 递增是噪声）")
-    fun contentNoise() {
-        assertFalse(CodeValidator.isContentNoise("123"))
-        assertTrue(CodeValidator.isContentNoise("000"))
-        assertTrue(CodeValidator.isContentNoise("0000"))
-        assertTrue(CodeValidator.isContentNoise("1234"))
-        assertTrue(CodeValidator.isContentNoise("1111"))
+    @DisplayName("手动录入统一全角字符和空格，保留前导零")
+    fun normalizeManualCode() {
+        assertTrue(CodeValidator.isValidManualCode(" ５５ － ５ － ５００４ ", "pickup_parcel"))
+        assertEquals("55-5-5004", CodeValidator.normalizeCode(" ５５ － ５ － ５００４ "))
+        assertEquals("Ab0012", CodeValidator.normalizeCode("Ａｂ ００１２"))
     }
 
     @Test
-    @DisplayName("手动录入：取餐码允许 2-3 位纯数字（与 AI 路径对齐）")
-    fun manualFoodShortDigits() {
-        assertTrue(CodeValidator.isValidManualCode("123", "pickup_food"))
-        assertTrue(CodeValidator.isValidManualCode("42", "pickup_food"))
-        assertTrue(CodeValidator.isValidManualCode(" 229 ", "pickup_food"))
-        // 内容噪声仍拦截
-        assertFalse(CodeValidator.isValidManualCode("000", "pickup_food"))
-        assertFalse(CodeValidator.isValidManualCode("1111", "pickup_food"))
+    @DisplayName("手动录入只检查基本字符和长度")
+    fun manualInputBounds() {
+        assertTrue(CodeValidator.isValidManualCode("123456789012345", "pickup_parcel"))
+        for (invalid in listOf("   ", "---", "https://example.com", "2".repeat(65))) {
+            assertFalse(CodeValidator.isValidManualCode(invalid, "pickup_parcel"), invalid)
+        }
     }
 
     @Test
-    @DisplayName("手动录入：取件码仍拒绝 2-3 位裸数字（噪声）")
-    fun manualParcelShortDigits() {
-        assertFalse(CodeValidator.isValidManualCode("123", "pickup_parcel"))
-        assertFalse(CodeValidator.isValidManualCode("42", "pickup_parcel"))
-        assertTrue(CodeValidator.isValidManualCode("7-2914", "pickup_parcel"))
-        assertTrue(CodeValidator.isValidManualCode("10-2-7507", "pickup_parcel"))
+    @DisplayName("日期只按完整值过滤")
+    fun dateMustMatchWholeCandidate() {
+        assertFalse(CodeValidator.isValidPickupCode("08-05"))
+        assertTrue(CodeValidator.isValidPickupCode("08-05-4162"))
+        assertTrue(CodeValidator.isValidPickupCode("3-08-05"))
     }
 
     @Test
